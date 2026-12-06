@@ -1,0 +1,99 @@
+"""Proc: the pipeline every packet goes through. Save first, then parse."""
+
+import json
+import logging
+from abc import ABC, abstractmethod
+from dataclasses import dataclass
+from datetime import datetime
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, NoReturn, final
+
+from miot_collector.schemas import ReadingBatch
+
+if TYPE_CHECKING:
+    from miot_collector.live import LiveHub
+    from miot_collector.repo import Repo
+
+log = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class RawMessage:
+    """A packet exactly as the transport received it."""
+
+    source: str  # 'http'
+    path: str  # '/api/v1/ingest/g29'
+    body: bytes
+    received_at: datetime
+
+
+class ParseError(Exception):
+    """The packet cannot be turned into a ReadingBatch. The raw packet stays stored."""
+
+
+@dataclass(frozen=True, slots=True)
+class HandleResult:
+    raw_id: int
+    status: Literal["ok", "failed"]
+    error: str | None = None
+
+
+class Proc(ABC):
+    """Owns the whole pipeline (`handle`). Subclasses only say how to parse.
+
+    Transport classes (HTTPProc) turn whatever they receive into a RawMessage
+    and call `handle`; building classes (MIoTProc) implement `parse`.
+    """
+
+    building: ClassVar[str]  # 'g29'
+    source: ClassVar[str]  # 'http'
+
+    def __init__(self, repo: "Repo", hub: "LiveHub") -> None:
+        self.repo = repo
+        self.hub = hub
+
+    @final
+    async def handle(self, msg: RawMessage) -> HandleResult:
+        raw_id = await self.repo.save_raw(msg)  # 1. always, and first
+        try:
+            batch = self.parse(msg)  # 2. building format -> ReadingBatch
+        except ParseError as e:
+            await self.repo.mark_failed(raw_id, str(e))  # the data is already stored
+            log.warning("parse failed raw_id=%s: %s", raw_id, e)
+            return HandleResult(raw_id, "failed", str(e))
+        room = await self.repo.save_batch(raw_id, batch)  # 3. nodes + readings + raw ok
+        self.hub.publish(batch, room)  # 4. live data for WebSocket clients, no waiting
+        return HandleResult(raw_id, "ok")
+
+    @abstractmethod
+    def parse(self, msg: RawMessage) -> ReadingBatch:
+        """Turn the raw packet into a ReadingBatch or raise ParseError."""
+
+
+def _reject_constant(name: str) -> NoReturn:
+    raise ValueError(f"{name} is not allowed in JSON")
+
+
+def _has_nul(value: Any) -> bool:
+    if isinstance(value, str):
+        return "\x00" in value
+    if isinstance(value, dict):
+        return any("\x00" in k or _has_nul(v) for k, v in value.items())
+    if isinstance(value, list):
+        return any(_has_nul(v) for v in value)
+    return False
+
+
+def decode_json(body: bytes) -> Any:
+    """Parse a body as strict JSON that Postgres JSONB can store; ValueError otherwise.
+
+    Rejects what Python's json module accepts but JSONB does not: NaN and
+    Infinity (also as overflowing numbers like 1e999) and NUL characters.
+    """
+    try:
+        value = json.loads(body.decode("utf-8"), parse_constant=_reject_constant)
+        json.dumps(value, allow_nan=False)  # 1e999 was parsed as inf
+        if _has_nul(value):
+            raise ValueError("NUL characters are not allowed")
+    except RecursionError as e:
+        raise ValueError("JSON is nested too deeply") from e
+    return value

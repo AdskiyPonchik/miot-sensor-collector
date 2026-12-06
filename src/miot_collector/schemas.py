@@ -1,0 +1,78 @@
+"""Packet contract v1, the internal ReadingBatch and the API response models."""
+
+from datetime import datetime
+from typing import Annotated, Literal
+
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints
+
+# ASSUMPTION: names, codes and units are printable ASCII of limited length. The
+# nodes send no UTF-8, and Postgres TEXT cannot hold a NUL character.
+AsciiName = Annotated[
+    str, StringConstraints(min_length=1, max_length=64, pattern=r"^[\x20-\x7e]+$")
+]
+AsciiUnit = Annotated[str, StringConstraints(max_length=16, pattern=r"^[\x20-\x7e]*$")]
+ExperimentId = Annotated[
+    str, StringConstraints(min_length=1, max_length=128, pattern=r"^[\x20-\x7e]+$")
+]
+
+# Node ID the board reports when its EEPROM has not been written.
+UNSET_NODE_ID = 0xFE
+
+
+class _DeviceModel(BaseModel):
+    """Part of the device contract: strict, no silent "18" -> 18 conversions.
+
+    Strictness is per model, so every model inside the packet needs it.
+    """
+
+    model_config = ConfigDict(strict=True)
+
+
+class SensorReading(_DeviceModel):
+    sensor: AsciiName  # 'bme680'
+    quantity: AsciiName  # 'temperature'
+    value: float = Field(allow_inf_nan=False)
+    unit: AsciiUnit  # 'C', '%RH', 'hPa', 'Ohm'
+
+
+class SensorError(_DeviceModel):
+    sensor: AsciiName
+    quantity: AsciiName | None = None
+    code: AsciiName  # 'no_response'
+
+
+class PacketV1(_DeviceModel):
+    """What a G29 node posts to /api/v1/ingest/g29, once every 10 s."""
+
+    v: Literal[1]
+    node_id: int = Field(ge=0, le=255)
+    seq: int = Field(ge=0, le=2**31 - 1)  # stored in nodes.last_seq (INTEGER)
+    uptime_ms: int = Field(ge=0)
+    measured_at: AwareDatetime | None = None  # null until the node has SNTP
+    experiment_id: ExperimentId | None = None
+    readings: list[SensorReading]
+    errors: list[SensorError]
+
+
+class ReadingBatch(BaseModel):
+    """One parsed packet, whatever building and format it came from."""
+
+    building: str
+    node_id: int
+    seq: int
+    measured_at: datetime | None
+    received_at: datetime
+    experiment_id: str | None
+    readings: list[SensorReading]
+    errors: list[SensorError]
+
+    @property
+    def ts(self) -> datetime:
+        """Time of the measurement: the node's clock if it has one, else arrival time."""
+        return self.measured_at or self.received_at
+
+
+class IngestResponse(BaseModel):
+    raw_id: int
+    status: Literal["ok", "failed"]
+    error: str | None = None

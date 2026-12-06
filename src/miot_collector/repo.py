@@ -2,11 +2,15 @@
 
 import logging
 
+from sqlalchemy import func, null, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from miot_collector.config import NodeRoom
-from miot_collector.models import Node
+from miot_collector.models import Node, Reading
+from miot_collector.models import RawMessage as RawMessageRow
+from miot_collector.proc.base import RawMessage, decode_json
+from miot_collector.schemas import ReadingBatch
 
 log = logging.getLogger(__name__)
 
@@ -14,6 +18,91 @@ log = logging.getLogger(__name__)
 class Repo:
     def __init__(self, sessionmaker: async_sessionmaker[AsyncSession]) -> None:
         self._sessionmaker = sessionmaker
+
+    # --- pipeline -----------------------------------------------------------
+
+    async def save_raw(self, msg: RawMessage) -> int:
+        """Store the packet as it arrived, in its own transaction. Returns its id."""
+        try:
+            payload, payload_text = decode_json(msg.body), None
+        except ValueError:
+            # Not JSON (or not storable as JSONB): keep the body as text.
+            # ASSUMPTION: bytes that are not UTF-8 become U+FFFD, NUL as well,
+            # because Postgres TEXT cannot hold them.
+            text = msg.body.decode("utf-8", errors="replace").replace("\x00", "�")
+            payload, payload_text = null(), text
+        stmt = (
+            insert(RawMessageRow)
+            .values(
+                source=msg.source,
+                path=msg.path,
+                received_at=msg.received_at,
+                payload=payload,
+                payload_text=payload_text,
+            )
+            .returning(RawMessageRow.id)
+        )
+        async with self._sessionmaker.begin() as session:
+            return (await session.execute(stmt)).scalar_one()
+
+    async def mark_failed(self, raw_id: int, error: str) -> None:
+        stmt = (
+            update(RawMessageRow)
+            .where(RawMessageRow.id == raw_id)
+            .values(parse_status="failed", parse_error=error)
+        )
+        async with self._sessionmaker.begin() as session:
+            await session.execute(stmt)
+
+    async def save_batch(self, raw_id: int, batch: ReadingBatch) -> str | None:
+        """Update the node, store the readings and mark the raw packet ok, in one transaction.
+
+        Returns the node's room (None if the room table does not know the node).
+        """
+        node = insert(Node).values(
+            building=batch.building,
+            node_id=batch.node_id,
+            first_seen=batch.received_at,
+            last_seen=batch.received_at,
+            last_seq=batch.seq,
+        )
+        node = node.on_conflict_do_update(
+            index_elements=[Node.building, Node.node_id],
+            set_={
+                "first_seen": func.coalesce(Node.first_seen, node.excluded.first_seen),
+                "last_seen": node.excluded.last_seen,
+                "last_seq": node.excluded.last_seq,
+            },
+        ).returning(Node.room)
+
+        rows = [
+            {
+                "raw_id": raw_id,
+                "building": batch.building,
+                "node_id": batch.node_id,
+                "sensor": r.sensor,
+                "quantity": r.quantity,
+                "value": r.value,
+                "unit": r.unit,
+                "measured_at": batch.measured_at,
+                "received_at": batch.received_at,
+                "experiment_id": batch.experiment_id,
+            }
+            for r in batch.readings
+        ]
+
+        async with self._sessionmaker.begin() as session:
+            room = (await session.execute(node)).scalar_one()
+            if rows:
+                await session.execute(insert(Reading), rows)
+            await session.execute(
+                update(RawMessageRow)
+                .where(RawMessageRow.id == raw_id)
+                .values(parse_status="ok", parse_error=None)
+            )
+        return room
+
+    # --- startup ------------------------------------------------------------
 
     async def upsert_node_rooms(self, rooms: list[NodeRoom]) -> None:
         """Write the "node -> room" table into `nodes.room`; other columns stay as they are."""
