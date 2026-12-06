@@ -4,15 +4,16 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from miot_collector import __version__
 from miot_collector.api import ingest, rest
 from miot_collector.config import Settings, get_settings, load_node_rooms
 from miot_collector.db import make_engine, make_sessionmaker
 from miot_collector.live import LiveHub
-from miot_collector.proc.http import HTTPProc
+from miot_collector.proc.http import DB_ERRORS, HTTPProc
 from miot_collector.proc.miot import MIoTProc
 from miot_collector.repo import Repo
 
@@ -47,6 +48,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await engine.dispose()
 
     app = FastAPI(title="MIoT sensor collector", version=__version__, lifespan=lifespan)
+
+    async def database_unavailable(request: Request, exc: Exception) -> JSONResponse:
+        log.error("database error on %s %s", request.method, request.url.path, exc_info=exc)
+        return JSONResponse({"detail": "database unavailable"}, status_code=503)
+
+    for error in DB_ERRORS:
+        app.add_exception_handler(error, database_unavailable)
     # Open CORS for the v0 prototype only.
     app.add_middleware(
         CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"]

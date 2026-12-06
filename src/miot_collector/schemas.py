@@ -76,3 +76,36 @@ class IngestResponse(BaseModel):
     raw_id: int
     status: Literal["ok", "failed"]
     error: str | None = None
+
+
+# --- API for Unity --------------------------------------------------------------
+# All times are UTC. `ts` is the time of the measurement: measured_at if the
+# node had a clock, otherwise received_at.
+
+
+class NodeOut(BaseModel):
+    building: str
+    node_id: int
+    room: str | None
+    last_seen: datetime | None
+    online: bool
+
+
+class LatestReading(BaseModel):
+    sensor: str
+    quantity: str
+    value: float
+    unit: str
+    ts: datetime
+
+
+class ReadingOut(BaseModel):
+    sensor: str
+    quantity: str
+    value: float
+    unit: str
+    ts: datetime
+    measured_at: datetime | None
+    received_at: datetime
+    experiment_id: str | None
+    raw_id: int

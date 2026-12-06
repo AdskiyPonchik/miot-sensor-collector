@@ -1,8 +1,9 @@
 """All database access of the application."""
 
 import logging
+from datetime import datetime
 
-from sqlalchemy import func, null, update
+from sqlalchemy import func, null, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -10,9 +11,12 @@ from miot_collector.config import NodeRoom
 from miot_collector.models import Node, Reading
 from miot_collector.models import RawMessage as RawMessageRow
 from miot_collector.proc.base import RawMessage, decode_json
-from miot_collector.schemas import ReadingBatch
+from miot_collector.schemas import LatestReading, ReadingBatch, ReadingOut
 
 log = logging.getLogger(__name__)
+
+# Time of a reading in every history query: the node's clock if it had one.
+TS = func.coalesce(Reading.measured_at, Reading.received_at)
 
 
 class Repo:
@@ -101,6 +105,62 @@ class Repo:
                 .values(parse_status="ok", parse_error=None)
             )
         return room
+
+    # --- queries for the API -------------------------------------------------
+
+    async def list_nodes(self) -> list[Node]:
+        stmt = select(Node).order_by(Node.building, Node.node_id)
+        async with self._sessionmaker() as session:
+            return list((await session.scalars(stmt)).all())
+
+    async def get_node(self, building: str, node_id: int) -> Node | None:
+        async with self._sessionmaker() as session:
+            return await session.get(Node, (building, node_id))
+
+    async def latest(self, building: str, node_id: int) -> list[LatestReading]:
+        """The newest value of every (sensor, quantity) pair of one node."""
+        stmt = (
+            select(Reading.sensor, Reading.quantity, Reading.value, Reading.unit, TS.label("ts"))
+            .where(Reading.building == building, Reading.node_id == node_id)
+            .distinct(Reading.sensor, Reading.quantity)
+            .order_by(Reading.sensor, Reading.quantity, TS.desc(), Reading.id.desc())
+        )
+        async with self._sessionmaker() as session:
+            rows = (await session.execute(stmt)).mappings().all()
+        return [LatestReading.model_validate(dict(row)) for row in rows]
+
+    async def readings(
+        self,
+        building: str,
+        node_id: int,
+        *,
+        quantity: str | None,
+        since: datetime | None,
+        until: datetime | None,
+        limit: int,
+    ) -> list[ReadingOut]:
+        """History of one node, newest first. `since` is inclusive, `until` exclusive."""
+        stmt = select(
+            Reading.sensor,
+            Reading.quantity,
+            Reading.value,
+            Reading.unit,
+            TS.label("ts"),
+            Reading.measured_at,
+            Reading.received_at,
+            Reading.experiment_id,
+            Reading.raw_id,
+        ).where(Reading.building == building, Reading.node_id == node_id)
+        if quantity is not None:
+            stmt = stmt.where(Reading.quantity == quantity)
+        if since is not None:
+            stmt = stmt.where(TS >= since)
+        if until is not None:
+            stmt = stmt.where(TS < until)
+        stmt = stmt.order_by(TS.desc(), Reading.id.desc()).limit(limit)
+        async with self._sessionmaker() as session:
+            rows = (await session.execute(stmt)).mappings().all()
+        return [ReadingOut.model_validate(dict(row)) for row in rows]
 
     # --- startup ------------------------------------------------------------
 
