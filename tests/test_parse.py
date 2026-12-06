@@ -1,6 +1,5 @@
 """Unit tests of the G29 packet format (MIoTProc.parse). No database needed."""
 
-import copy
 import json
 import logging
 from datetime import UTC, datetime
@@ -9,25 +8,9 @@ import pytest
 
 from miot_collector.proc.base import ParseError, RawMessage, decode_json
 from miot_collector.proc.miot import MIoTProc
+from tests.packets import VALID_PACKET, packet
 
 RECEIVED_AT = datetime(2026, 12, 6, 15, 42, 10, tzinfo=UTC)
-
-VALID_PACKET = {
-    "v": 1,
-    "node_id": 18,
-    "seq": 1042,
-    "uptime_ms": 10420000,
-    "measured_at": None,
-    "experiment_id": None,
-    "readings": [
-        {"sensor": "bme680", "quantity": "temperature", "value": 21.53, "unit": "C"},
-        {"sensor": "bme680", "quantity": "humidity", "value": 38.2, "unit": "%RH"},
-        {"sensor": "bme680", "quantity": "pressure", "value": 1013.4, "unit": "hPa"},
-        {"sensor": "bme680", "quantity": "gas_resistance", "value": 51230, "unit": "Ohm"},
-        {"sensor": "sht3x", "quantity": "temperature", "value": 21.41, "unit": "C"},
-    ],
-    "errors": [{"sensor": "sht3x", "quantity": "humidity", "code": "no_response"}],
-}
 
 
 @pytest.fixture
@@ -40,12 +23,6 @@ def message(body: bytes | dict) -> RawMessage:
     if isinstance(body, dict):
         body = json.dumps(body).encode()
     return RawMessage(source="http", path="/api/v1/ingest/g29", body=body, received_at=RECEIVED_AT)
-
-
-def packet(**changes) -> dict:
-    data = copy.deepcopy(VALID_PACKET)
-    data.update(changes)
-    return data
 
 
 def test_valid_packet(proc: MIoTProc) -> None:

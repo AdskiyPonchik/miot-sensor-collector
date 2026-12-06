@@ -1,7 +1,264 @@
 # miot-sensor-collector
 
 Python backend for the Campus Digital Twin: receives and stores the sensor data
-sent by the boards running the firmware (separate repository).
+sent by the boards running the firmware (separate repository), and serves it to
+Unity.
 
 Upstream repository (GitLab, OVGU):
 https://code.ovgu.de/comsys-group/campus-digital-twin/miot-sensor-collector
+
+This is prototype v0: the whole chain `node -> HTTP POST -> Proc -> PostgreSQL
+-> REST/WebSocket` works end to end, fed by simulated G29 nodes.
+
+```
+node (G29) --HTTP POST--> /api/v1/ingest/g29 --> MIoTProc.handle()
+                                                   1. raw_messages  (always, first)
+                                                   2. parse()       (packet v1 -> ReadingBatch)
+                                                   3. nodes + readings
+                                                   4. LiveHub ------> WebSocket /api/v1/ws
+Unity <-- REST /api/v1/nodes/... <-- PostgreSQL
+```
+
+## Quick start
+
+Requirements: Docker with Compose v2. For the simulator and the tests also
+[uv](https://docs.astral.sh/uv/) (it fetches Python 3.12 by itself).
+
+```sh
+docker compose up --build        # Postgres + app; add -d to run in the background
+curl localhost:8000/api/v1/health
+# {"status":"ok","db":true}
+```
+
+On start the app container runs `alembic upgrade head`, then loads
+`config/node_rooms.json` into the `nodes` table. Data lives in the Docker volume
+`pgdata` and survives restarts; `docker compose down -v` deletes it.
+
+The interactive API docs are at http://localhost:8000/docs.
+
+| Port | What | Reachable from |
+|---|---|---|
+| 8000 | API; the nodes post here | the network (`APP_PORT`) |
+| 5433 | Postgres, for tests and `psql` | localhost only (`DB_PORT`) |
+
+Postgres is published on 5433, not 5432, so that it does not collide with
+another local Postgres.
+
+## Simulated nodes
+
+```sh
+uv run python tools/simulate_nodes.py                          # nodes 18 19 20, every 10 s
+uv run python tools/simulate_nodes.py --interval 2 --bad-every 5
+uv run python tools/simulate_nodes.py --nodes 18 --with-time --rounds 3
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--url` | `http://localhost:8000` | backend |
+| `--nodes` | `18 19 20` | node IDs |
+| `--interval` | `10` | seconds between packets of one node |
+| `--bad-every N` | off | every N-th packet is broken (alternately not JSON, `v: 2`) |
+| `--error-rate` | `0.03` | chance per packet that a sensor chip "does not answer" |
+| `--with-time` | off | set `measured_at` as a node with SNTP would |
+| `--rounds` | `0` (forever) | packets per node, then stop |
+| `--seed` | random | repeatable values |
+
+Each node prints one line per packet with the answer of the backend. The
+values drift slowly around a per-node baseline. Without uv, the same script
+runs inside the container:
+`docker compose exec app python tools/simulate_nodes.py`.
+
+## Packet contract v1
+
+A node posts one packet with all its readings every 10 s:
+`POST /api/v1/ingest/g29`, `Content-Type: application/json`, at most 16 KB.
+The building comes from the path, not from the body.
+
+```json
+{
+  "v": 1,
+  "node_id": 18,
+  "seq": 1042,
+  "uptime_ms": 10420000,
+  "measured_at": null,
+  "experiment_id": null,
+  "readings": [
+    {"sensor": "bme680", "quantity": "temperature", "value": 21.53, "unit": "C"},
+    {"sensor": "sht3x",  "quantity": "temperature", "value": 21.41, "unit": "C"}
+  ],
+  "errors": [
+    {"sensor": "sht3x", "quantity": "humidity", "code": "no_response"}
+  ]
+}
+```
+
+| Field | Type | Rule |
+|---|---|---|
+| `v` | int | schema version; only `1` is accepted |
+| `node_id` | int 0-255 | byte from the EEPROM; `254` (0xFE, EEPROM not written) is accepted with a warning in the log |
+| `seq` | int | packet counter since boot (shows losses and reboots) |
+| `uptime_ms` | int | uptime of the node |
+| `measured_at` | ISO 8601 with offset, or `null` | `null` until the node has SNTP; then `received_at` is used |
+| `experiment_id` | string or `null` | optional |
+| `readings[]` | array | may be empty when no sensor answered |
+| `errors[]` | array | sensors that did not answer; the packet is sent anyway |
+
+Types are checked strictly (`"18"` is not a number). Names, codes and units
+are printable ASCII (`C`, `%RH`, `hPa`, `Ohm`); `value` must be a finite
+number. Unknown extra fields are ignored. A node is identified by the pair
+`(building, node_id)`.
+
+Answers of the receiver:
+
+| Code | When | Raw packet stored | Node sends again |
+|---|---|---|---|
+| 201 | stored and parsed: `{"raw_id": 123, "status": "ok"}` | yes | no |
+| 422 | stored, parsing failed: `{"raw_id": 124, "status": "failed", "error": "..."}` | yes | no, the packet itself is wrong |
+| 404 | unknown building in the path | no | no |
+| 413 | body larger than 16 KB | no | no |
+| 503 | database unavailable | no | yes, with the next packet |
+
+```sh
+# valid packet -> 201
+curl -i localhost:8000/api/v1/ingest/g29 -H 'Content-Type: application/json' \
+  -d '{"v":1,"node_id":18,"seq":1,"uptime_ms":1000,"measured_at":null,
+       "readings":[{"sensor":"sht3x","quantity":"temperature","value":21.4,"unit":"C"}],
+       "errors":[]}'
+
+# broken packet -> 422, still kept in raw_messages with parse_status 'failed'
+curl -i localhost:8000/api/v1/ingest/g29 -H 'Content-Type: application/json' -d '{oops'
+```
+
+## API for Unity
+
+All paths are under `/api/v1`, all times are ISO 8601 UTC (`...Z`). `ts` is the
+time of a measurement: `measured_at` when the node had a clock, else
+`received_at`.
+
+| Method | Path | Answer |
+|---|---|---|
+| GET | `/health` | `{"status":"ok","db":true}`; 503 and `db: false` without the database |
+| GET | `/nodes` | all nodes: `building`, `node_id`, `room`, `last_seen`, `online` |
+| GET | `/nodes/{building}/{node_id}/latest` | newest value of every `sensor` + `quantity` pair |
+| GET | `/nodes/{building}/{node_id}/readings` | history, newest first; filters `quantity`, `from` (inclusive), `to` (exclusive), `limit` (default 500, max 5000) |
+| WS | `/ws` | first a `snapshot`, then a `batch` per packet |
+
+- `online` is true when the last packet is less than `OFFLINE_AFTER_S` (30 s,
+  three send intervals) old.
+- A node that is not known in the path gives 404. Nodes from
+  `node_rooms.json` are known before they send anything.
+- In `from`/`to`, write UTC as `Z` (`2026-12-06T15:00:00Z`): a `+` in a URL
+  means a space, so an offset like `+01:00` must be sent as `%2B01:00`. A time
+  without offset is taken as UTC.
+
+```sh
+curl localhost:8000/api/v1/nodes
+curl localhost:8000/api/v1/nodes/g29/18/latest
+curl 'localhost:8000/api/v1/nodes/g29/18/readings?quantity=temperature&from=2026-12-06T15:00:00Z&limit=10'
+uv run python -m websockets ws://localhost:8000/api/v1/ws
+```
+
+WebSocket messages carry their version `v`:
+
+```json
+{"v": 1, "type": "snapshot", "nodes": [{"building": "g29", "node_id": 18, "room": "G29-312", "last_seen": "2026-12-06T15:42:10Z", "online": true, "latest": [{"sensor": "sht3x", "quantity": "temperature", "value": 21.41, "unit": "C", "ts": "2026-12-06T15:42:10Z"}]}]}
+{"v": 1, "type": "batch", "building": "g29", "node_id": 18, "room": "G29-312", "ts": "2026-12-06T15:42:20Z", "readings": [...], "errors": [...]}
+```
+
+The client is subscribed before the snapshot is read, so no batch is lost
+between the two (one may appear in both). Each client has a queue of 100
+messages; a client that falls behind loses its oldest messages instead of
+slowing down the pipeline. CORS is open to every origin (v0 only).
+
+## Configuration
+
+Environment variables, or a `.env` file (see `.env.example`). Everything has a
+default, so `.env` is optional.
+
+| Variable | Default | Used by |
+|---|---|---|
+| `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` | `miot` / `miot` / `miot` | Compose |
+| `DB_PORT` | `5433` | Compose: host port of Postgres |
+| `APP_PORT` | `8000` | Compose: host port of the API |
+| `DATABASE_URL` | `postgresql+asyncpg://miot:miot@localhost:5433/miot` | app, Alembic, tests; Compose sets its own for the container |
+| `OFFLINE_AFTER_S` | `30` | app |
+| `NODE_ROOMS_PATH` | `config/node_rooms.json` | app |
+| `LOG_LEVEL` | `INFO` | app |
+
+`config/node_rooms.json` maps nodes to rooms. The entries are placeholders
+until the lab provides the real table; they are upserted into `nodes.room` at
+every start (rooms only, nothing is deleted):
+
+```json
+[{"building": "g29", "node_id": 18, "room": "G29-312"}]
+```
+
+## Database
+
+Three tables, created by Alembic (`migrations/`), not by `create_all()`:
+
+- `raw_messages`: every packet as it arrived, stored first. `payload` (JSONB)
+  when the body is JSON, otherwise `payload_text`; `parse_status` is
+  `pending`, `ok` or `failed` with `parse_error`.
+- `nodes`: one row per `(building, node_id)` with `room`, `first_seen`,
+  `last_seen`, `last_seq`.
+- `readings`: one row per value, with `raw_id` pointing to its packet, so every
+  value can be traced back and the parser can be run again.
+
+```sh
+docker compose exec db psql -U miot -d miot
+```
+
+## Development
+
+```sh
+uv sync                          # .venv with all dependencies, incl. dev
+docker compose up -d db          # the integration tests need Postgres
+uv run pytest                    # unit + integration tests
+uv run ruff check . && uv run ruff format --check .
+```
+
+The integration tests use a separate database `miot_test` in the same Postgres
+(created and migrated automatically, emptied before every test). Without a
+reachable Postgres they are skipped and only the unit tests run. Another
+database URL can be given with `TEST_DATABASE_URL`.
+
+Running the app on the host instead of in Docker:
+
+```sh
+docker compose up -d db
+uv run alembic upgrade head
+uv run uvicorn miot_collector.main:app --reload
+```
+
+A schema change is a new migration:
+`uv run alembic revision --autogenerate -m "..."`, then check the generated file.
+
+### Adding a source
+
+`Proc` (in `proc/base.py`) owns the pipeline: `handle()` stores the raw
+packet, calls `parse()`, stores the batch and publishes it. A transport class
+(`HTTPProc`) turns what it receives into a `RawMessage`; a building class
+(`MIoTProc`) only implements `parse()`. Another HTTP building is one more
+subclass of `HTTPProc`, registered in `main.py`.
+
+## Layout
+
+```
+alembic.ini, migrations/        schema migrations
+config/node_rooms.json          node -> room, placeholders for now
+src/miot_collector/
+  main.py                       FastAPI app, Proc registry, lifespan
+  config.py                     settings, node_rooms.json loader
+  db.py                         engine, sessions
+  models.py                     ORM: RawMessage, Node, Reading
+  schemas.py                    PacketV1, ReadingBatch, API and WebSocket messages
+  repo.py                       all SQL
+  live.py                       LiveHub
+  proc/base.py                  Proc, RawMessage, ParseError
+  proc/http.py                  HTTPProc
+  proc/miot.py                  MIoTProc (G29)
+  api/ingest.py, rest.py, ws.py
+tools/simulate_nodes.py         simulated G29 nodes
+tests/                          pytest
+```

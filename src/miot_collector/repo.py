@@ -4,7 +4,7 @@ import logging
 from datetime import datetime
 
 from sqlalchemy import func, null, select, update
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.dialects.postgresql import distinct_on, insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from miot_collector.config import NodeRoom
@@ -122,7 +122,7 @@ class Repo:
         stmt = (
             select(Reading.sensor, Reading.quantity, Reading.value, Reading.unit, TS.label("ts"))
             .where(Reading.building == building, Reading.node_id == node_id)
-            .distinct(Reading.sensor, Reading.quantity)
+            .ext(distinct_on(Reading.sensor, Reading.quantity))
             .order_by(Reading.sensor, Reading.quantity, TS.desc(), Reading.id.desc())
         )
         async with self._sessionmaker() as session:
@@ -141,7 +141,7 @@ class Repo:
                 Reading.unit,
                 TS.label("ts"),
             )
-            .distinct(Reading.building, Reading.node_id, Reading.sensor, Reading.quantity)
+            .ext(distinct_on(Reading.building, Reading.node_id, Reading.sensor, Reading.quantity))
             .order_by(
                 Reading.building,
                 Reading.node_id,
