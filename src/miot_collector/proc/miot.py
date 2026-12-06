@@ -7,7 +7,7 @@ from pydantic import ValidationError
 
 from miot_collector.proc.base import ParseError, RawMessage, decode_json
 from miot_collector.proc.http import HTTPProc
-from miot_collector.schemas import UNSET_NODE_ID, PacketV1, ReadingBatch
+from miot_collector.schemas import UNSET_NODE_IDS, PacketV1, ReadingBatch
 
 log = logging.getLogger(__name__)
 
@@ -40,9 +40,10 @@ class MIoTProc(HTTPProc):
         except ValidationError as e:
             raise ParseError(_describe(e)) from e
 
-        if packet.node_id == UNSET_NODE_ID:
+        if packet.node_id in UNSET_NODE_IDS:
             log.warning(
-                "packet from node_id %d (0xFE) on %s: the node's EEPROM holds no ID",
+                "packet from node_id %d (0x%X) on %s: the node's EEPROM holds no ID",
+                packet.node_id,
                 packet.node_id,
                 msg.path,
             )

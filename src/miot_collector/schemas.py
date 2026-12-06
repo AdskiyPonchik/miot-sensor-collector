@@ -15,8 +15,10 @@ ExperimentId = Annotated[
     str, StringConstraints(min_length=1, max_length=128, pattern=r"^[\x20-\x7e]+$")
 ]
 
-# Node ID the board reports when its EEPROM has not been written.
-UNSET_NODE_ID = 0xFE
+# Node IDs that mean "the EEPROM holds no ID" (see board.c of miot-nucleo-f767zi):
+# 0xFE is the board's fallback, used when the EEPROM cannot be read, or when it
+# reads 0xFF in a DEVELHELP build; without DEVELHELP the raw 0xFF comes through.
+UNSET_NODE_IDS = frozenset({0xFE, 0xFF})
 
 
 class _DeviceModel(BaseModel):

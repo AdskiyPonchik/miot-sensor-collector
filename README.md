@@ -95,7 +95,7 @@ The building comes from the path, not from the body.
 | Field | Type | Rule |
 |---|---|---|
 | `v` | int | schema version; only `1` is accepted |
-| `node_id` | int 0-255 | byte from the EEPROM; `254` (0xFE, EEPROM not written) is accepted with a warning in the log |
+| `node_id` | int 0-255 | byte from the EEPROM; `254` (0xFE) and `255` (0xFF) mean the EEPROM holds no ID: accepted, with a warning in the log |
 | `seq` | int | packet counter since boot (shows losses and reboots) |
 | `uptime_ms` | int | uptime of the node |
 | `measured_at` | ISO 8601 with offset, or `null` | `null` until the node has SNTP; then `received_at` is used |

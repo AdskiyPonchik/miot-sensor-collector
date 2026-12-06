@@ -145,14 +145,23 @@ def test_json_array_is_rejected(proc: MIoTProc) -> None:
         proc.parse(message(b"[1, 2, 3]"))
 
 
+@pytest.mark.parametrize(("node_id", "hex_id"), [(254, "0xFE"), (255, "0xFF")])
 def test_unset_node_id_is_parsed_with_warning(
-    proc: MIoTProc, caplog: pytest.LogCaptureFixture
+    proc: MIoTProc, caplog: pytest.LogCaptureFixture, node_id: int, hex_id: str
 ) -> None:
     with caplog.at_level(logging.WARNING, logger="miot_collector.proc.miot"):
-        batch = proc.parse(message(packet(node_id=254)))
+        batch = proc.parse(message(packet(node_id=node_id)))
 
-    assert batch.node_id == 254
+    assert batch.node_id == node_id
     assert "EEPROM" in caplog.text
+    assert hex_id in caplog.text
+
+
+def test_regular_node_id_has_no_warning(proc: MIoTProc, caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.WARNING, logger="miot_collector.proc.miot"):
+        proc.parse(message(packet(node_id=253)))
+
+    assert caplog.text == ""
 
 
 def test_unknown_fields_are_ignored(proc: MIoTProc) -> None:
