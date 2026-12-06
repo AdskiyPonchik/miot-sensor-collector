@@ -109,3 +109,39 @@ class ReadingOut(BaseModel):
     received_at: datetime
     experiment_id: str | None
     raw_id: int
+
+
+# --- WebSocket messages (/api/v1/ws) ---------------------------------------------
+# Versioned by `v`; a client first gets one snapshot, then a batch per packet.
+
+
+class SnapshotNode(NodeOut):
+    latest: list[LatestReading]
+
+
+class SnapshotMessage(BaseModel):
+    v: Literal[1] = 1
+    type: Literal["snapshot"] = "snapshot"
+    nodes: list[SnapshotNode]
+
+
+class BatchMessage(BaseModel):
+    v: Literal[1] = 1
+    type: Literal["batch"] = "batch"
+    building: str
+    node_id: int
+    room: str | None
+    ts: datetime
+    readings: list[SensorReading]
+    errors: list[SensorError]
+
+    @classmethod
+    def from_batch(cls, batch: ReadingBatch, room: str | None) -> "BatchMessage":
+        return cls(
+            building=batch.building,
+            node_id=batch.node_id,
+            room=room,
+            ts=batch.ts,
+            readings=batch.readings,
+            errors=batch.errors,
+        )

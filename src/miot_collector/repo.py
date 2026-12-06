@@ -129,6 +129,36 @@ class Repo:
             rows = (await session.execute(stmt)).mappings().all()
         return [LatestReading.model_validate(dict(row)) for row in rows]
 
+    async def latest_all(self) -> dict[tuple[str, int], list[LatestReading]]:
+        """`latest` for every node at once, keyed by (building, node_id)."""
+        stmt = (
+            select(
+                Reading.building,
+                Reading.node_id,
+                Reading.sensor,
+                Reading.quantity,
+                Reading.value,
+                Reading.unit,
+                TS.label("ts"),
+            )
+            .distinct(Reading.building, Reading.node_id, Reading.sensor, Reading.quantity)
+            .order_by(
+                Reading.building,
+                Reading.node_id,
+                Reading.sensor,
+                Reading.quantity,
+                TS.desc(),
+                Reading.id.desc(),
+            )
+        )
+        async with self._sessionmaker() as session:
+            rows = (await session.execute(stmt)).mappings().all()
+        result: dict[tuple[str, int], list[LatestReading]] = {}
+        for row in rows:
+            key = (row["building"], row["node_id"])
+            result.setdefault(key, []).append(LatestReading.model_validate(dict(row)))
+        return result
+
     async def readings(
         self,
         building: str,

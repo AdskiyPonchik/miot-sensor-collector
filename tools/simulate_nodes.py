@@ -121,7 +121,10 @@ async def run_node(node: SimNode, client: httpx.AsyncClient, args: argparse.Name
             answer = f"{response.status_code} {response.text}"
         except httpx.HTTPError as e:
             answer = f"no answer: {e!r}"
-        print(f"{stamp} node {node.node_id:3d} seq {node.seq:5d} {label:28s} -> {answer}")
+        print(
+            f"{stamp} node {node.node_id:3d} seq {node.seq:5d} {label:28s} -> {answer}",
+            flush=True,
+        )
 
         node.seq += 1
         await asyncio.sleep(args.interval)

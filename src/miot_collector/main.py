@@ -9,7 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from miot_collector import __version__
-from miot_collector.api import ingest, rest
+from miot_collector.api import ingest, rest, ws
 from miot_collector.config import Settings, get_settings, load_node_rooms
 from miot_collector.db import make_engine, make_sessionmaker
 from miot_collector.live import LiveHub
@@ -61,6 +61,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.include_router(ingest.router)
     app.include_router(rest.router)
+    app.include_router(ws.router)
     return app
 
 
