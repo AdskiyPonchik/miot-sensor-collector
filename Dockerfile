@@ -17,10 +17,13 @@ COPY README.md ./
 COPY src ./src
 RUN uv sync --locked --no-dev
 
+COPY alembic.ini ./
+COPY migrations ./migrations
 COPY config ./config
 COPY tools ./tools
 
 ENV PATH="/app/.venv/bin:$PATH"
 EXPOSE 8000
 
-CMD ["uvicorn", "miot_collector.main:app", "--host", "0.0.0.0", "--port", "8000"]
+# Bring the schema up to date, then serve.
+CMD ["sh", "-c", "alembic upgrade head && exec uvicorn miot_collector.main:app --host 0.0.0.0 --port 8000"]

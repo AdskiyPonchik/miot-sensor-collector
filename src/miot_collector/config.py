@@ -3,6 +3,7 @@
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import BaseModel, Field, TypeAdapter
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -26,3 +27,18 @@ class Settings(BaseSettings):
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
+
+
+class NodeRoom(BaseModel):
+    """One entry of config/node_rooms.json."""
+
+    building: str = Field(pattern=r"^[a-z0-9]+$")
+    node_id: int = Field(ge=0, le=255)
+    room: str = Field(min_length=1)
+
+
+def load_node_rooms(path: Path) -> list[NodeRoom]:
+    """Read the "node -> room" table. A missing file means an empty table."""
+    if not path.exists():
+        return []
+    return TypeAdapter(list[NodeRoom]).validate_json(path.read_bytes())
