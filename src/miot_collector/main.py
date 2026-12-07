@@ -13,6 +13,7 @@ from miot_collector.api import ingest, rest, ws
 from miot_collector.config import Settings, get_settings, load_node_rooms
 from miot_collector.db import make_engine, make_sessionmaker
 from miot_collector.live import LiveHub
+from miot_collector.proc.g82 import G82Proc
 from miot_collector.proc.http import DB_ERRORS, HTTPProc
 from miot_collector.proc.miot import MIoTProc
 from miot_collector.repo import Repo
@@ -34,7 +35,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         hub = LiveHub()
         # Registry "building -> Proc": POST /api/v1/ingest/{building} looks the
         # building up here.
-        procs: dict[str, HTTPProc] = {"g29": MIoTProc(repo, hub)}
+        procs: dict[str, HTTPProc] = {
+            "g29": MIoTProc(repo, hub),
+            "g82": G82Proc(repo, hub, settings.g82_token),
+        }
+        if not settings.g82_token:
+            log.warning("G82_TOKEN is not set: POST /api/v1/ingest/g82 rejects every packet")
         app.state.settings = settings
         app.state.engine = engine
         app.state.repo = repo

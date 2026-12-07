@@ -21,6 +21,10 @@ class Settings(BaseSettings):
     # Mapping "node -> room", upserted into `nodes.room` at startup.
     node_rooms_path: Path = Path("config/node_rooms.json")
 
+    # Shared secret Siemens sends for building G82 (`Authorization: Bearer ...`).
+    # Unset or empty: POST /api/v1/ingest/g82 rejects every packet.
+    g82_token: str | None = None
+
     log_level: str = "INFO"
 
 

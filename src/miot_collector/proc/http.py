@@ -35,10 +35,29 @@ async def read_body(request: Request, limit: int) -> bytes | None:
     return b"".join(chunks)
 
 
+# HTTP status of the answer for every outcome of Proc.handle().
+STATUS_CODES = {"ok": 201, "pending": 202, "failed": 422}
+
+
 class HTTPProc(Proc, ABC):
     source = "http"
 
+    def authorized(self, request: Request) -> bool:
+        """Whether the sender may post here. Open by default: the G29 nodes send no token."""
+        return True
+
     async def ingest(self, request: Request) -> JSONResponse:
+        if not self.authorized(request):
+            log.warning(
+                "rejected a packet on %s from %s: missing or wrong token",
+                request.url.path,
+                request.client.host if request.client else "?",
+            )
+            return JSONResponse(
+                {"detail": "missing or wrong token"},
+                status_code=401,
+                headers={"WWW-Authenticate": "Bearer"},
+            )
         # Read the body as bytes, not through a pydantic body parameter: a
         # broken packet must still reach save_raw().
         received_at = datetime.now(UTC)
@@ -58,6 +77,5 @@ class HTTPProc(Proc, ABC):
 
         response = IngestResponse(raw_id=result.raw_id, status=result.status, error=result.error)
         return JSONResponse(
-            response.model_dump(exclude_none=True),
-            status_code=201 if result.status == "ok" else 422,
+            response.model_dump(exclude_none=True), status_code=STATUS_CODES[result.status]
         )

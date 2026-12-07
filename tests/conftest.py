@@ -30,6 +30,8 @@ from miot_collector.repo import Repo
 
 ROOT = Path(__file__).resolve().parents[1]
 
+G82_TOKEN = "test-g82-token"
+
 TEST_ROOMS = [
     {"building": "g29", "node_id": 18, "room": "G29-312"},
     {"building": "g29", "node_id": 19, "room": "G29-314"},
@@ -116,6 +118,7 @@ def settings(clean_db: str, rooms_file: Path) -> Settings:
         database_url=clean_db,
         node_rooms_path=rooms_file,
         offline_after_s=30,
+        g82_token=G82_TOKEN,
     )
 
 

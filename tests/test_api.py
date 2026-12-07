@@ -10,10 +10,11 @@ from fastapi.testclient import TestClient
 from miot_collector.config import Settings
 from miot_collector.main import create_app
 from miot_collector.proc.http import MAX_BODY_BYTES
-from tests.conftest import sql
+from tests.conftest import G82_TOKEN, sql
 from tests.packets import body, packet
 
 INGEST = "/api/v1/ingest/g29"
+INGEST_G82 = "/api/v1/ingest/g82"
 JSON = {"Content-Type": "application/json"}
 
 
@@ -95,6 +96,66 @@ def test_database_down(tmp_path: Path) -> None:
         assert health.json() == {"status": "degraded", "db": False}
 
         assert client.get("/api/v1/nodes").status_code == 503
+
+
+# --- G82 (Siemens) ---------------------------------------------------------------
+
+
+def post_g82(client: TestClient, data: bytes, token: str | None = G82_TOKEN):
+    headers = dict(JSON)
+    if token is not None:
+        headers["Authorization"] = f"Bearer {token}"
+    return client.post(INGEST_G82, content=data, headers=headers)
+
+
+def test_g82_json_is_stored_pending(client: TestClient, clean_db: str) -> None:
+    response = post_g82(client, b'[{"point": "B82.R1.Temp", "value": 21.5}]')
+
+    assert response.status_code == 202
+    assert response.json() == {"raw_id": 1, "status": "pending"}
+    [raw] = sql(clean_db, "SELECT path, payload, payload_text, parse_status FROM raw_messages")
+    assert raw == {
+        "path": INGEST_G82,
+        "payload": [{"point": "B82.R1.Temp", "value": 21.5}],
+        "payload_text": None,
+        "parse_status": "pending",
+    }
+    assert sql(clean_db, "SELECT count(*) AS n FROM readings") == [{"n": 0}]
+    assert sql(clean_db, "SELECT count(*) AS n FROM nodes WHERE building = 'g82'") == [{"n": 0}]
+
+
+def test_g82_not_json_is_stored_failed(client: TestClient, clean_db: str) -> None:
+    response = post_g82(client, b"<xml/>")
+
+    assert response.status_code == 422
+    assert response.json()["status"] == "failed"
+    assert sql(clean_db, "SELECT payload_text, parse_status FROM raw_messages") == [
+        {"payload_text": "<xml/>", "parse_status": "failed"}
+    ]
+
+
+def test_g82_without_right_token_stores_nothing(client: TestClient, clean_db: str) -> None:
+    for token in (None, "wrong"):
+        response = post_g82(client, b"{}", token=token)
+
+        assert response.status_code == 401
+        assert response.headers["www-authenticate"] == "Bearer"
+    assert sql(clean_db, "SELECT count(*) AS n FROM raw_messages") == [{"n": 0}]
+
+
+def test_g82_token_is_checked_before_the_size(client: TestClient) -> None:
+    response = post_g82(client, b" " * (MAX_BODY_BYTES + 1), token="wrong")
+
+    assert response.status_code == 401
+
+
+def test_g82_without_configured_token_rejects_all(settings: Settings, clean_db: str) -> None:
+    unset = settings.model_copy(update={"g82_token": None})
+    with TestClient(create_app(unset)) as client:
+        assert post_g82(client, b"{}").status_code == 401
+        assert post_g82(client, b"{}", token="").status_code == 401
+        assert post(client, body()).status_code == 201  # G29 needs no token
+    assert sql(clean_db, "SELECT count(*) AS n FROM raw_messages") == [{"n": 1}]
 
 
 # --- REST for Unity ---------------------------------------------------------------

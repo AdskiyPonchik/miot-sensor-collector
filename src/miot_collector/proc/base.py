@@ -33,7 +33,7 @@ class ParseError(Exception):
 @dataclass(frozen=True, slots=True)
 class HandleResult:
     raw_id: int
-    status: Literal["ok", "failed"]
+    status: Literal["ok", "failed", "pending"]
     error: str | None = None
 
 
@@ -60,13 +60,19 @@ class Proc(ABC):
             await self.repo.mark_failed(raw_id, str(e))  # the data is already stored
             log.warning("parse failed raw_id=%s: %s", raw_id, e)
             return HandleResult(raw_id, "failed", str(e))
+        if batch is None:  # no parser for this format yet: the raw packet stays pending
+            return HandleResult(raw_id, "pending")
         room = await self.repo.save_batch(raw_id, batch)  # 3. nodes + readings + raw ok
         self.hub.publish(batch, room)  # 4. live data for WebSocket clients, no waiting
         return HandleResult(raw_id, "ok")
 
     @abstractmethod
-    def parse(self, msg: RawMessage) -> ReadingBatch:
-        """Turn the raw packet into a ReadingBatch or raise ParseError."""
+    def parse(self, msg: RawMessage) -> ReadingBatch | None:
+        """Turn the raw packet into a ReadingBatch or raise ParseError.
+
+        None means the packet is accepted but its format has no parser yet; it
+        stays in raw_messages with parse_status 'pending'.
+        """
 
 
 def _reject_constant(name: str) -> NoReturn:

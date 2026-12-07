@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from miot_collector.live import LiveHub
 from miot_collector.proc.base import RawMessage
+from miot_collector.proc.g82 import G82Proc
 from miot_collector.proc.miot import MIoTProc
 from miot_collector.repo import Repo
 from tests.packets import body
@@ -159,3 +160,21 @@ async def test_unset_node_id_is_saved_with_warning(
     assert result.status == "ok"
     assert (await rows(engine, "SELECT node_id FROM nodes")) == [{"node_id": 254}]
     assert "EEPROM" in caplog.text
+
+
+async def test_pending_packet_is_only_stored(repo: Repo, hub: LiveHub, engine: AsyncEngine) -> None:
+    live = hub.subscribe()
+    g82 = G82Proc(repo, hub, token="t")
+    msg = RawMessage(
+        source="http", path="/api/v1/ingest/g82", body=b'{"x": 1}', received_at=datetime.now(UTC)
+    )
+
+    result = await g82.handle(msg)
+
+    assert (result.status, result.error) == ("pending", None)
+    [raw] = await rows(engine, "SELECT * FROM raw_messages")
+    assert (raw["id"], raw["parse_status"], raw["payload"]) == (result.raw_id, "pending", {"x": 1})
+    assert raw["parse_error"] is None
+    assert await rows(engine, "SELECT * FROM readings") == []
+    assert await rows(engine, "SELECT * FROM nodes") == []
+    assert live.empty()

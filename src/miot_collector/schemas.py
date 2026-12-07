@@ -76,7 +76,7 @@ class ReadingBatch(BaseModel):
 
 class IngestResponse(BaseModel):
     raw_id: int
-    status: Literal["ok", "failed"]
+    status: Literal["ok", "failed", "pending"]
     error: str | None = None
 
 

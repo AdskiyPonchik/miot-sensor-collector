@@ -1,8 +1,8 @@
 # miot-sensor-collector
 
 Python backend for the Campus Digital Twin: receives and stores the sensor data
-sent by the boards running the firmware (separate repository), and serves it to
-Unity.
+sent by the boards running the firmware (separate repository) and by the
+Siemens systems of building G82, and serves it to Unity.
 
 Upstream repository (GitLab, OVGU):
 https://code.ovgu.de/comsys-group/campus-digital-twin/miot-sensor-collector
@@ -17,6 +17,9 @@ node (G29) --HTTP POST--> /api/v1/ingest/g29 --> MIoTProc.handle()
                                                    3. nodes + readings
                                                    4. LiveHub ------> WebSocket /api/v1/ws
 Unity <-- REST /api/v1/nodes/... <-- PostgreSQL
+
+Siemens (G82) --HTTP POST + token--> /api/v1/ingest/g82 --> G82Proc.handle()
+                                                   raw_messages only, until the format is known
 ```
 
 ## Quick start
@@ -38,7 +41,7 @@ The interactive API docs are at http://localhost:8000/docs.
 
 | Port | What | Reachable from |
 |---|---|---|
-| 8000 | API; the nodes post here | the network (`APP_PORT`) |
+| 8000 | API; the nodes and Siemens post here | the network (`APP_PORT`) |
 | 5433 | Postgres, for tests and `psql` | localhost only (`DB_PORT`) |
 
 Postgres is published on 5433, not 5432, so that it does not collide with
@@ -129,6 +132,36 @@ curl -i localhost:8000/api/v1/ingest/g29 -H 'Content-Type: application/json' \
 curl -i localhost:8000/api/v1/ingest/g29 -H 'Content-Type: application/json' -d '{oops'
 ```
 
+## Building G82 (Siemens)
+
+Siemens posts the data of G82 itself, from the internet, to
+`POST /api/v1/ingest/g82`. Their format is not known yet, so the receiver
+only keeps what arrives: every JSON body (object or array, at most 16 KB) is
+stored in `raw_messages` with `parse_status` `pending`, and nothing goes to
+`readings`, `nodes` or the WebSocket. When a sample of their packets is
+there, `G82Proc.parse()` gets written and the pending rows can be parsed.
+
+Every request needs the shared secret from `G82_TOKEN`:
+`Authorization: Bearer <token>`. Without `G82_TOKEN` the endpoint rejects
+everything. The token travels in clear text over plain HTTP, so on the
+internet the API has to sit behind HTTPS (a reverse proxy on the VM).
+
+| Code | When | Raw packet stored |
+|---|---|---|
+| 202 | stored, not parsed: `{"raw_id": 125, "status": "pending"}` | yes |
+| 401 | token missing or wrong | no |
+| 422 | body is not JSON: `{"raw_id": 126, "status": "failed", "error": "..."}` | yes |
+| 413, 503 | as for G29 | no |
+
+```sh
+curl -i localhost:8000/api/v1/ingest/g82 -H "Authorization: Bearer $G82_TOKEN" \
+  -H 'Content-Type: application/json' -d '{"anything": [1, 2, 3]}'
+
+# what Siemens has sent so far
+docker compose exec db psql -U miot -d miot -c \
+  "SELECT id, received_at, payload FROM raw_messages WHERE path = '/api/v1/ingest/g82' ORDER BY id DESC LIMIT 5"
+```
+
 ## API for Unity
 
 All paths are under `/api/v1`, all times are ISO 8601 UTC (`...Z`). `ts` is the
@@ -183,6 +216,7 @@ default, so `.env` is optional.
 | `DATABASE_URL` | `postgresql+asyncpg://miot:miot@localhost:5433/miot` | app, Alembic, tests; Compose sets its own for the container |
 | `OFFLINE_AFTER_S` | `30` | app |
 | `NODE_ROOMS_PATH` | `config/node_rooms.json` | app |
+| `G82_TOKEN` | empty: G82 rejects everything | app: token Siemens sends for G82 |
 | `LOG_LEVEL` | `INFO` | app |
 
 `config/node_rooms.json` maps nodes to rooms. The entries are placeholders
@@ -240,7 +274,9 @@ A schema change is a new migration:
 packet, calls `parse()`, stores the batch and publishes it. A transport class
 (`HTTPProc`) turns what it receives into a `RawMessage`; a building class
 (`MIoTProc`) only implements `parse()`. Another HTTP building is one more
-subclass of `HTTPProc`, registered in `main.py`.
+subclass of `HTTPProc`, registered in `main.py`. `parse()` returning `None`
+keeps the packet `pending` (G82 for now); overriding `authorized()` makes the
+building require a token.
 
 ## Layout
 
@@ -258,6 +294,7 @@ src/miot_collector/
   proc/base.py                  Proc, RawMessage, ParseError
   proc/http.py                  HTTPProc
   proc/miot.py                  MIoTProc (G29)
+  proc/g82.py                   G82Proc (Siemens): token check, raw storage only
   api/ingest.py, rest.py, ws.py
 tools/simulate_nodes.py         simulated G29 nodes
 tests/                          pytest
