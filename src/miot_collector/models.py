@@ -62,12 +62,23 @@ class Reading(Base):
     __tablename__ = "readings"
     __table_args__ = (
         ForeignKeyConstraint(["building", "node_id"], ["nodes.building", "nodes.node_id"]),
+        # On the time of the measurement, the expression `TS` in repo.py: the
+        # history queries filter and sort by it. Change both together. Written
+        # as Postgres prints it back, so that `alembic check` sees no change.
         Index(
-            "readings_node_q_time",
+            "readings_node_q_ts",
             "building",
             "node_id",
             "quantity",
-            text("received_at DESC"),
+            text("COALESCE(measured_at, received_at) DESC"),
+            text("id DESC"),
+        ),
+        Index(
+            "readings_node_ts",
+            "building",
+            "node_id",
+            text("COALESCE(measured_at, received_at) DESC"),
+            text("id DESC"),
         ),
     )
 
@@ -82,3 +93,24 @@ class Reading(Base):
     measured_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     experiment_id: Mapped[str | None] = mapped_column(Text)
+
+
+class LatestReading(Base):
+    """The newest value of every series (node, sensor, quantity), kept by the pipeline.
+
+    `/latest` and the WebSocket snapshot read this table instead of searching
+    the whole history of `readings`.
+    """
+
+    __tablename__ = "latest_readings"
+    __table_args__ = (
+        ForeignKeyConstraint(["building", "node_id"], ["nodes.building", "nodes.node_id"]),
+    )
+
+    building: Mapped[str] = mapped_column(Text, primary_key=True)
+    node_id: Mapped[int] = mapped_column(SmallInteger, primary_key=True)
+    sensor: Mapped[str] = mapped_column(Text, primary_key=True)
+    quantity: Mapped[str] = mapped_column(Text, primary_key=True)
+    value: Mapped[float] = mapped_column(Double)
+    unit: Mapped[str] = mapped_column(Text)
+    ts: Mapped[datetime] = mapped_column(DateTime(timezone=True))  # as `TS` in repo.py

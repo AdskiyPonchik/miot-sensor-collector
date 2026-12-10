@@ -229,7 +229,7 @@ every start (rooms only, nothing is deleted):
 
 ## Database
 
-Three tables, created by Alembic (`migrations/`), not by `create_all()`:
+Four tables, created by Alembic (`migrations/`), not by `create_all()`:
 
 - `raw_messages`: every packet as it arrived, stored first. `payload` (JSONB)
   when the body is JSON, otherwise `payload_text`; `parse_status` is
@@ -238,6 +238,16 @@ Three tables, created by Alembic (`migrations/`), not by `create_all()`:
   `last_seen`, `last_seq`.
 - `readings`: one row per value, with `raw_id` pointing to its packet, so every
   value can be traced back and the parser can be run again.
+- `latest_readings`: the newest value of every `(building, node_id, sensor,
+  quantity)`, updated in the same transaction as `readings`. `/latest` and the
+  WebSocket snapshot read only this table, so they stay fast however long the
+  history grows. A packet that arrives late with an older measurement does not
+  replace a newer value.
+
+The history queries filter and sort by `coalesce(measured_at, received_at)`
+(`TS` in `repo.py`), and the indexes `readings_node_q_ts` and
+`readings_node_ts` are built on exactly this expression. Change both together,
+or Postgres stops using the indexes.
 
 ```sh
 docker compose exec db psql -U miot -d miot

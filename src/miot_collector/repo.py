@@ -4,10 +4,11 @@ import logging
 from datetime import datetime
 
 from sqlalchemy import func, null, select, update
-from sqlalchemy.dialects.postgresql import distinct_on, insert
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from miot_collector.config import NodeRoom
+from miot_collector.models import LatestReading as LatestReadingRow
 from miot_collector.models import Node, Reading
 from miot_collector.models import RawMessage as RawMessageRow
 from miot_collector.proc.base import RawMessage, decode_json
@@ -16,6 +17,8 @@ from miot_collector.schemas import LatestReading, ReadingBatch, ReadingOut
 log = logging.getLogger(__name__)
 
 # Time of a reading in every history query: the node's clock if it had one.
+# The history indexes (models.Reading, migration 0002) are built on exactly this
+# expression: change them together, or Postgres stops using them.
 TS = func.coalesce(Reading.measured_at, Reading.received_at)
 
 
@@ -59,7 +62,8 @@ class Repo:
             await session.execute(stmt)
 
     async def save_batch(self, raw_id: int, batch: ReadingBatch) -> str | None:
-        """Update the node, store the readings and mark the raw packet ok, in one transaction.
+        """Update the node, store the readings, update the newest values and mark
+        the raw packet ok, all in one transaction.
 
         Returns the node's room (None if the room table does not know the node).
         """
@@ -95,10 +99,44 @@ class Repo:
             for r in batch.readings
         ]
 
+        # One row per series. If a packet holds the same series twice, the
+        # later value wins, as it does in `readings`, where it gets the higher id.
+        newest = {(r.sensor, r.quantity): r for r in batch.readings}
+        latest_rows = [
+            {
+                "building": batch.building,
+                "node_id": batch.node_id,
+                "sensor": sensor,
+                "quantity": quantity,
+                "value": r.value,
+                "unit": r.unit,
+                "ts": batch.ts,
+            }
+            for (sensor, quantity), r in newest.items()
+        ]
+        latest = insert(LatestReadingRow)
+        latest = latest.on_conflict_do_update(
+            index_elements=[
+                LatestReadingRow.building,
+                LatestReadingRow.node_id,
+                LatestReadingRow.sensor,
+                LatestReadingRow.quantity,
+            ],
+            set_={
+                "value": latest.excluded.value,
+                "unit": latest.excluded.unit,
+                "ts": latest.excluded.ts,
+            },
+            # A late packet with an older measurement does not replace a newer
+            # value; of two with the same time, the later packet wins.
+            where=LatestReadingRow.ts <= latest.excluded.ts,
+        )
+
         async with self._sessionmaker.begin() as session:
             room = (await session.execute(node)).scalar_one()
             if rows:
                 await session.execute(insert(Reading), rows)
+                await session.execute(latest, latest_rows)
             await session.execute(
                 update(RawMessageRow)
                 .where(RawMessageRow.id == raw_id)
@@ -120,10 +158,15 @@ class Repo:
     async def latest(self, building: str, node_id: int) -> list[LatestReading]:
         """The newest value of every (sensor, quantity) pair of one node."""
         stmt = (
-            select(Reading.sensor, Reading.quantity, Reading.value, Reading.unit, TS.label("ts"))
-            .where(Reading.building == building, Reading.node_id == node_id)
-            .ext(distinct_on(Reading.sensor, Reading.quantity))
-            .order_by(Reading.sensor, Reading.quantity, TS.desc(), Reading.id.desc())
+            select(
+                LatestReadingRow.sensor,
+                LatestReadingRow.quantity,
+                LatestReadingRow.value,
+                LatestReadingRow.unit,
+                LatestReadingRow.ts,
+            )
+            .where(LatestReadingRow.building == building, LatestReadingRow.node_id == node_id)
+            .order_by(LatestReadingRow.sensor, LatestReadingRow.quantity)
         )
         async with self._sessionmaker() as session:
             rows = (await session.execute(stmt)).mappings().all()
@@ -131,25 +174,19 @@ class Repo:
 
     async def latest_all(self) -> dict[tuple[str, int], list[LatestReading]]:
         """`latest` for every node at once, keyed by (building, node_id)."""
-        stmt = (
-            select(
-                Reading.building,
-                Reading.node_id,
-                Reading.sensor,
-                Reading.quantity,
-                Reading.value,
-                Reading.unit,
-                TS.label("ts"),
-            )
-            .ext(distinct_on(Reading.building, Reading.node_id, Reading.sensor, Reading.quantity))
-            .order_by(
-                Reading.building,
-                Reading.node_id,
-                Reading.sensor,
-                Reading.quantity,
-                TS.desc(),
-                Reading.id.desc(),
-            )
+        stmt = select(
+            LatestReadingRow.building,
+            LatestReadingRow.node_id,
+            LatestReadingRow.sensor,
+            LatestReadingRow.quantity,
+            LatestReadingRow.value,
+            LatestReadingRow.unit,
+            LatestReadingRow.ts,
+        ).order_by(
+            LatestReadingRow.building,
+            LatestReadingRow.node_id,
+            LatestReadingRow.sensor,
+            LatestReadingRow.quantity,
         )
         async with self._sessionmaker() as session:
             rows = (await session.execute(stmt)).mappings().all()

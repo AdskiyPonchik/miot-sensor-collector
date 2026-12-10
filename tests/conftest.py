@@ -82,6 +82,18 @@ def sql(url: str, statement: str, **params: Any) -> list[dict]:
     return run_in_thread(lambda: _execute(url, statement, params))
 
 
+def migrate(url: str, action: Callable[[Config, str], None], revision: str) -> None:
+    """Run an Alembic command (`command.upgrade`, `command.downgrade`) on a database.
+
+    In a fresh thread, because migrations/env.py starts its own event loop.
+    """
+    config = Config(str(ROOT / "alembic.ini"))
+    config.set_main_option("sqlalchemy.url", url.replace("%", "%%"))
+    config.attributes["configure_logger"] = False  # keep pytest's log capture working
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+        pool.submit(action, config, revision).result()
+
+
 @pytest.fixture(scope="session")
 def db_url() -> str:
     url = _test_db_url()
@@ -90,17 +102,13 @@ def db_url() -> str:
     except (OSError, SQLAlchemyError) as e:
         pytest.skip(f"test Postgres not reachable at {url} ({e}); run `docker compose up -d db`")
 
-    config = Config(str(ROOT / "alembic.ini"))
-    config.set_main_option("sqlalchemy.url", url.replace("%", "%%"))
-    config.attributes["configure_logger"] = False  # keep pytest's log capture working
-    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-        pool.submit(command.upgrade, config, "head").result()
+    migrate(url, command.upgrade, "head")
     return url
 
 
 @pytest.fixture
 def clean_db(db_url: str) -> str:
-    sql(db_url, "TRUNCATE readings, nodes, raw_messages RESTART IDENTITY CASCADE")
+    sql(db_url, "TRUNCATE latest_readings, readings, nodes, raw_messages RESTART IDENTITY CASCADE")
     return db_url
 
 
