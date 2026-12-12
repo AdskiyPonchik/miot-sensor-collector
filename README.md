@@ -282,7 +282,9 @@ A schema change is a new migration:
 ### CI
 
 `.gitlab-ci.yml` (GitLab) and `.github/workflows/ci.yml` (GitHub) run the same
-two jobs on every push and merge/pull request, in `python:3.12-slim`:
+two jobs in `python:3.12-slim`. GitLab runs them on every push and merge
+request; GitHub on pushes to `main` and on pull requests, so that a branch with
+an open pull request is not tested twice:
 
 - `lint`: `ruff check` and `ruff format --check`;
 - `test`: `pytest` against a `postgres:16-alpine` service, then

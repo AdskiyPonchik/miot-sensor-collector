@@ -1,9 +1,12 @@
-# Lint and tests on every push and pull request: the same steps as .gitlab-ci.yml,
-# in the same image.
+# Lint and tests on pushes to main and on pull requests: the same steps as
+# .gitlab-ci.yml, in the same image.
 name: CI
 
 on:
+  # Pushes to other branches are tested through their pull request; a push
+  # trigger for every branch would run CI twice for a branch with an open PR.
   push:
+    branches: [main]
   pull_request:
 
 permissions:
