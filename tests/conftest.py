@@ -100,7 +100,12 @@ def db_url() -> str:
     try:
         run_in_thread(lambda: _create_database(url))
     except (OSError, SQLAlchemyError) as e:
-        pytest.skip(f"test Postgres not reachable at {url} ({e}); run `docker compose up -d db`")
+        reason = f"test Postgres not reachable at {url} ({e}); run `docker compose up -d db`"
+        if os.environ.get("CI"):
+            # In a pipeline a missing database is an error: skipping would
+            # leave only the unit tests and still look green.
+            pytest.fail(reason)
+        pytest.skip(reason)
 
     migrate(url, command.upgrade, "head")
     return url

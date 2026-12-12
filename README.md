@@ -264,8 +264,9 @@ uv run ruff check . && uv run ruff format --check .
 
 The integration tests use a separate database `miot_test` in the same Postgres
 (created and migrated automatically, emptied before every test). Without a
-reachable Postgres they are skipped and only the unit tests run. Another
-database URL can be given with `TEST_DATABASE_URL`.
+reachable Postgres they are skipped and only the unit tests run, except in CI
+(environment variable `CI` set), where that is an error. Another database URL
+can be given with `TEST_DATABASE_URL`.
 
 Running the app on the host instead of in Docker:
 
@@ -277,6 +278,19 @@ uv run uvicorn miot_collector.main:app --reload
 
 A schema change is a new migration:
 `uv run alembic revision --autogenerate -m "..."`, then check the generated file.
+
+### CI
+
+`.gitlab-ci.yml` (GitLab) and `.github/workflows/ci.yml` (GitHub) run the same
+two jobs on every push and merge/pull request, in `python:3.12-slim`:
+
+- `lint`: `ruff check` and `ruff format --check`;
+- `test`: `pytest` against a `postgres:16-alpine` service, then
+  `alembic check`, which fails when the ORM models and the migrations describe
+  different schemas.
+
+On GitLab the jobs need a runner with the Docker executor (`image:` and
+`services:` are ignored by a shell runner).
 
 ### Adding a source
 

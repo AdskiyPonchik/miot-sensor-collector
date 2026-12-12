@@ -1,0 +1,56 @@
+# Lint and tests on every push and pull request: the same steps as .gitlab-ci.yml,
+# in the same image.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  UV_VERSION: "0.13.8" # as in the Dockerfile
+  UV_LINK_MODE: copy
+  UV_PYTHON_DOWNLOADS: never # use the Python 3.12 of the image
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    container: python:3.12-slim
+    steps:
+      - uses: actions/checkout@v7
+      - run: pip install --quiet --no-cache-dir "uv==$UV_VERSION"
+      - run: uv sync --locked
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+
+  test:
+    runs-on: ubuntu-latest
+    container: python:3.12-slim
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: miot
+          POSTGRES_PASSWORD: miot
+          POSTGRES_DB: miot
+        # Over TCP: while the image initialises the database, its temporary
+        # server listens only on the Unix socket and must not count as ready.
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U miot -d miot"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+    env:
+      # conftest.py creates and migrates miot_test. With CI set (GitHub does),
+      # an unreachable database fails the run instead of skipping the tests.
+      TEST_DATABASE_URL: postgresql+asyncpg://miot:miot@postgres:5432/miot_test
+    steps:
+      - uses: actions/checkout@v7
+      - run: pip install --quiet --no-cache-dir "uv==$UV_VERSION"
+      - run: uv sync --locked
+      - run: uv run pytest -ra
+      # The ORM models and the migrations must describe the same schema.
+      - run: DATABASE_URL="$TEST_DATABASE_URL" uv run alembic check
