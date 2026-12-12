@@ -1,0 +1,49 @@
+# Lint and tests on every push and merge request.
+# The same steps run on GitHub: .github/workflows/ci.yml.
+
+workflow:
+  rules:
+    # One pipeline per push: the merge request pipeline when the branch has an
+    # open merge request, the branch pipeline otherwise.
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
+      when: never
+    - if: $CI_COMMIT_BRANCH
+
+variables:
+  UV_VERSION: "0.13.8" # as in the Dockerfile
+  UV_CACHE_DIR: .uv-cache
+  UV_LINK_MODE: copy
+  UV_PYTHON_DOWNLOADS: never # use the Python 3.12 of the image
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+
+default:
+  image: python:3.12-slim
+  before_script:
+    - pip install --quiet --no-cache-dir "uv==$UV_VERSION"
+    - uv sync --locked
+  cache:
+    key:
+      files: [uv.lock]
+    paths: [.uv-cache]
+
+lint:
+  script:
+    - uv run ruff check .
+    - uv run ruff format --check .
+
+test:
+  services:
+    - name: postgres:16-alpine
+      alias: postgres
+  variables:
+    POSTGRES_USER: miot
+    POSTGRES_PASSWORD: miot
+    POSTGRES_DB: miot
+    # conftest.py creates and migrates miot_test. With CI set (GitLab does),
+    # an unreachable database fails the run instead of skipping the tests.
+    TEST_DATABASE_URL: postgresql+asyncpg://miot:miot@postgres:5432/miot_test
+  script:
+    - uv run pytest -ra
+    # The ORM models and the migrations must describe the same schema.
+    - DATABASE_URL="$TEST_DATABASE_URL" uv run alembic check
