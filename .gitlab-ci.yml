@@ -31,6 +31,9 @@ lint:
   script:
     - uv run ruff check .
     - uv run ruff format --check .
+    # requirements.txt (installs without Docker) must match uv.lock.
+    - uv export --frozen --no-dev --no-emit-project --format requirements-txt --no-header --quiet -o /tmp/requirements.txt
+    - diff /tmp/requirements.txt requirements.txt
 
 test:
   services:

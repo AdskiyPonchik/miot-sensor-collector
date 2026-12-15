@@ -28,6 +28,9 @@ jobs:
       - run: uv sync --locked
       - run: uv run ruff check .
       - run: uv run ruff format --check .
+      # requirements.txt (installs without Docker) must match uv.lock.
+      - run: uv export --frozen --no-dev --no-emit-project --format requirements-txt --no-header --quiet -o /tmp/requirements.txt
+      - run: diff /tmp/requirements.txt requirements.txt
 
   test:
     runs-on: ubuntu-latest

@@ -1,3 +1,8 @@
+# Fixed project name: the database volume is always miot-sensor-collector_pgdata,
+# whatever the directory is called, so a new version unpacked into another
+# directory still finds the existing data.
+name: miot-sensor-collector
+
 services:
   db:
     image: postgres:16-alpine
