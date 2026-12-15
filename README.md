@@ -22,6 +22,8 @@ Siemens (G82) --HTTP POST + token--> /api/v1/ingest/g82 --> G82Proc.handle()
                                                    raw_messages only, until the format is known
 ```
 
+Installing it on a server: [DEPLOY.md](DEPLOY.md).
+
 ## Quick start
 
 Requirements: Docker with Compose v2. For the simulator and the tests also
@@ -275,6 +277,10 @@ docker compose up -d db
 uv run alembic upgrade head
 uv run uvicorn miot_collector.main:app --reload
 ```
+
+`requirements.txt` (for installs without Docker, see DEPLOY.md) is generated
+from `uv.lock`; after changing dependencies, regenerate it, CI checks it:
+`uv export --frozen --no-dev --no-emit-project --format requirements-txt --no-header --quiet -o requirements.txt`.
 
 A schema change is a new migration:
 `uv run alembic revision --autogenerate -m "..."`, then check the generated file.
