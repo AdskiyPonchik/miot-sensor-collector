@@ -36,7 +36,7 @@ Requirements: Docker with Compose v2. For the simulator and the tests also
 ```sh
 docker compose up --build        # Postgres + app; add -d to run in the background
 curl localhost:8000/api/v1/health
-# {"status":"ok","db":true}
+# {"status":"ok","version":"0.2.0","db":true,"polls":{}}
 ```
 
 On start the app container runs `alembic upgrade head`, then loads
@@ -164,7 +164,7 @@ health check shows the state of every polled source:
 
 ```sh
 curl localhost:8000/api/v1/health
-# {"status":"ok","db":true,"polls":{"g82":{"url":"https://.../values",
+# {"status":"ok","version":"0.2.0","db":true,"polls":{"g82":{"url":"https://.../values",
 #   "last_ok":"2026-12-16T10:00:30Z","last_error":null,"last_error_at":null}}}
 ```
 
@@ -188,7 +188,7 @@ time of a measurement: `measured_at` when the node had a clock, else
 
 | Method | Path | Answer |
 |---|---|---|
-| GET | `/health` | `{"status":"ok","db":true}`; 503 and `db: false` without the database |
+| GET | `/health` | `{"status":"ok","version":"0.2.0","db":true,"polls":{...}}`; 503 and `db: false` without the database; `polls`: state of every polled API |
 | GET | `/nodes` | all nodes: `building`, `node_id`, `room`, `last_seen`, `online` |
 | GET | `/nodes/{building}/{node_id}/latest` | newest value of every `sensor` + `quantity` pair |
 | GET | `/nodes/{building}/{node_id}/readings` | history, newest first; filters `quantity`, `from` (inclusive), `to` (exclusive), `limit` (default 500, max 5000) |

@@ -64,7 +64,7 @@ classDiagram
         building
         source
         handle(msg) HandleResult
-        parse(msg)* ReadingBatch
+        parse(msg) ReadingBatch*
     }
     class HTTPProc {
         <<abstract>>
@@ -178,7 +178,7 @@ sequenceDiagram
         API-->>APU: 201 {"raw_id": n, "status": "ok"}
     else packet is wrong
         P->>DB: raw_messages failed + error
-        API-->>APU: 422 {"status": "failed", "error": "..."}
+        API-->>APU: 422 {"raw_id": n, "status": "failed", "error": "..."}
     else database unavailable
         API-->>APU: 503, the node sends its next packet as usual
     end
