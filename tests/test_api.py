@@ -164,27 +164,29 @@ def test_g82_without_configured_token_rejects_all(settings: Settings, clean_db: 
 def test_nodes(client: TestClient, clean_db: str) -> None:
     post(client, body(node_id=18))
     post(client, body(node_id=42))  # not in the room table
+    post(client, body(node_id=4))
     sql(
         clean_db,
-        "UPDATE nodes SET last_seen = now() - interval '31 seconds' WHERE node_id = 42",
+        "UPDATE nodes SET last_seen = now() - interval '31 seconds' WHERE node_id = '42'",
     )
 
     nodes = client.get("/api/v1/nodes").json()
 
     by_id = {n["node_id"]: n for n in nodes}
-    assert [n["node_id"] for n in nodes] == [18, 19, 42]
-    assert by_id[18]["room"] == "G29-312"
-    assert by_id[18]["online"] is True
-    assert by_id[18]["last_seen"].endswith("Z")
-    assert by_id[19] == {
+    # IDs are text; numeric ones are still listed in numeric order.
+    assert [n["node_id"] for n in nodes] == ["4", "18", "19", "42"]
+    assert by_id["18"]["room"] == "G29-312"
+    assert by_id["18"]["online"] is True
+    assert by_id["18"]["last_seen"].endswith("Z")
+    assert by_id["19"] == {
         "building": "g29",
-        "node_id": 19,
+        "node_id": "19",
         "room": "G29-314",
         "last_seen": None,
         "online": False,
     }
-    assert by_id[42]["room"] is None
-    assert by_id[42]["online"] is False
+    assert by_id["42"]["room"] is None
+    assert by_id["42"]["online"] is False
 
 
 def test_latest_uses_measurement_time(client: TestClient) -> None:
@@ -256,6 +258,9 @@ def test_unknown_node(client: TestClient) -> None:
     assert client.get("/api/v1/nodes/g82/18/latest").status_code == 404
     # Configured but silent so far: known, just no data.
     assert client.get("/api/v1/nodes/g29/19/latest").json() == []
+    # Not a possible node ID: rejected before the database is asked.
+    assert client.get("/api/v1/nodes/g29/a%20b/latest").status_code == 422
+    assert client.get(f"/api/v1/nodes/g29/{'x' * 65}/latest").status_code == 422
 
 
 # --- WebSocket ----------------------------------------------------------------------
@@ -269,11 +274,11 @@ def test_websocket_snapshot_then_batches(client: TestClient) -> None:
         assert snapshot["v"] == 1
         assert snapshot["type"] == "snapshot"
         nodes = {n["node_id"]: n for n in snapshot["nodes"]}
-        assert set(nodes) == {18, 19}
-        assert nodes[18]["room"] == "G29-312"
-        assert nodes[18]["online"] is True
-        assert len(nodes[18]["latest"]) == 5
-        assert nodes[19]["latest"] == []
+        assert set(nodes) == {"18", "19"}
+        assert nodes["18"]["room"] == "G29-312"
+        assert nodes["18"]["online"] is True
+        assert len(nodes["18"]["latest"]) == 5
+        assert nodes["19"]["latest"] == []
 
         readings = [{"sensor": "sht3x", "quantity": "temperature", "value": 20.5, "unit": "C"}]
         errors = [{"sensor": "bme680", "quantity": None, "code": "no_response"}]
@@ -282,14 +287,14 @@ def test_websocket_snapshot_then_batches(client: TestClient) -> None:
         batch = ws.receive_json()
         assert batch["v"] == 1
         assert batch["type"] == "batch"
-        assert (batch["building"], batch["node_id"], batch["room"]) == ("g29", 18, "G29-312")
+        assert (batch["building"], batch["node_id"], batch["room"]) == ("g29", "18", "G29-312")
         assert batch["readings"] == readings
         assert batch["errors"] == errors
         assert datetime.fromisoformat(batch["ts"]) > datetime.now(UTC) - timedelta(minutes=1)
 
         post(client, b"broken")  # failed packets are not broadcast
         post(client, json.dumps(packet(node_id=19)).encode())
-        assert ws.receive_json()["node_id"] == 19
+        assert ws.receive_json()["node_id"] == "19"
 
 
 def test_websocket_client_is_removed_after_disconnect(client: TestClient) -> None:

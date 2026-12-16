@@ -15,6 +15,16 @@ ExperimentId = Annotated[
     str, StringConstraints(min_length=1, max_length=128, pattern=r"^[\x20-\x7e]+$")
 ]
 
+# ID of a node in the database and the API, for every source: a G29 board's
+# EEPROM byte as decimal text ("18"), or the name of a data point of a building
+# automation system. Limited to characters that need no escaping in a URL path.
+NODE_ID_PATTERN = r"^[A-Za-z0-9._:~-]+$"
+NODE_ID_MAX_LENGTH = 64
+NodeId = Annotated[
+    str,
+    StringConstraints(min_length=1, max_length=NODE_ID_MAX_LENGTH, pattern=NODE_ID_PATTERN),
+]
+
 # Node IDs that mean "the EEPROM holds no ID" (see board.c of miot-nucleo-f767zi):
 # 0xFE is the board's fallback, used when the EEPROM cannot be read, or when it
 # reads 0xFF in a DEVELHELP build; without DEVELHELP the raw 0xFF comes through.
@@ -60,8 +70,8 @@ class ReadingBatch(BaseModel):
     """One parsed packet, whatever building and format it came from."""
 
     building: str
-    node_id: int
-    seq: int
+    node_id: NodeId
+    seq: int | None  # packet counter, from sources that have one (G29)
     measured_at: datetime | None
     received_at: datetime
     experiment_id: str | None
@@ -87,7 +97,7 @@ class IngestResponse(BaseModel):
 
 class NodeOut(BaseModel):
     building: str
-    node_id: int
+    node_id: str
     room: str | None
     last_seen: datetime | None
     online: bool
@@ -131,7 +141,7 @@ class BatchMessage(BaseModel):
     v: Literal[1] = 1
     type: Literal["batch"] = "batch"
     building: str
-    node_id: int
+    node_id: str
     room: str | None
     ts: datetime
     readings: list[SensorReading]

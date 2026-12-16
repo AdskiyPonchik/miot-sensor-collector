@@ -3,8 +3,10 @@
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import BaseModel, Field, TypeAdapter
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from miot_collector.schemas import NodeId
 
 
 class Settings(BaseSettings):
@@ -36,8 +38,11 @@ def get_settings() -> Settings:
 class NodeRoom(BaseModel):
     """One entry of config/node_rooms.json."""
 
+    # A G29 node may be written as a number (18) or as text ("18").
+    model_config = ConfigDict(coerce_numbers_to_str=True)
+
     building: str = Field(pattern=r"^[a-z0-9]+$")
-    node_id: int = Field(ge=0, le=255)
+    node_id: NodeId
     room: str = Field(min_length=1)
 
 

@@ -33,8 +33,8 @@ ROOT = Path(__file__).resolve().parents[1]
 G82_TOKEN = "test-g82-token"
 
 TEST_ROOMS = [
-    {"building": "g29", "node_id": 18, "room": "G29-312"},
-    {"building": "g29", "node_id": 19, "room": "G29-314"},
+    {"building": "g29", "node_id": "18", "room": "G29-312"},
+    {"building": "g29", "node_id": 19, "room": "G29-314"},  # a number is accepted too
 ]
 
 

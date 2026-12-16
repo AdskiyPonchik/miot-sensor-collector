@@ -9,11 +9,25 @@ from fastapi.responses import JSONResponse
 from miot_collector import db
 from miot_collector.models import Node
 from miot_collector.repo import Repo
-from miot_collector.schemas import LatestReading, NodeOut, ReadingOut
+from miot_collector.schemas import (
+    NODE_ID_MAX_LENGTH,
+    NODE_ID_PATTERN,
+    LatestReading,
+    NodeOut,
+    ReadingOut,
+)
 
 router = APIRouter(prefix="/api/v1")
 
-NodeIdPath = Annotated[int, Path(ge=0, le=255)]
+NodeIdPath = Annotated[
+    str,
+    Path(
+        min_length=1,
+        max_length=NODE_ID_MAX_LENGTH,
+        pattern=NODE_ID_PATTERN,
+        description='e.g. "18" for a G29 node',
+    ),
+]
 
 
 def node_out(node: Node, now: datetime, offline_after_s: int) -> NodeOut:
@@ -38,7 +52,7 @@ def as_utc(value: datetime | None) -> datetime | None:
     return value.astimezone(UTC)
 
 
-async def _existing_node(repo: Repo, building: str, node_id: int) -> Node:
+async def _existing_node(repo: Repo, building: str, node_id: str) -> Node:
     node = await repo.get_node(building, node_id)
     if node is None:
         raise HTTPException(status_code=404, detail=f"unknown node {building}/{node_id}")

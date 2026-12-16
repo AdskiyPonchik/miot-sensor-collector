@@ -50,7 +50,7 @@ class MIoTProc(HTTPProc):
 
         return ReadingBatch(
             building=self.building,
-            node_id=packet.node_id,
+            node_id=str(packet.node_id),  # the EEPROM byte as text: 18 -> "18"
             seq=packet.seq,
             measured_at=packet.measured_at.astimezone(UTC) if packet.measured_at else None,
             received_at=msg.received_at,

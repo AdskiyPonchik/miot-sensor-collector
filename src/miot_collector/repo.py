@@ -147,15 +147,16 @@ class Repo:
     # --- queries for the API -------------------------------------------------
 
     async def list_nodes(self) -> list[Node]:
-        stmt = select(Node).order_by(Node.building, Node.node_id)
+        # Shorter IDs first, so that numeric IDs come in numeric order ("4", "18").
+        stmt = select(Node).order_by(Node.building, func.length(Node.node_id), Node.node_id)
         async with self._sessionmaker() as session:
             return list((await session.scalars(stmt)).all())
 
-    async def get_node(self, building: str, node_id: int) -> Node | None:
+    async def get_node(self, building: str, node_id: str) -> Node | None:
         async with self._sessionmaker() as session:
             return await session.get(Node, (building, node_id))
 
-    async def latest(self, building: str, node_id: int) -> list[LatestReading]:
+    async def latest(self, building: str, node_id: str) -> list[LatestReading]:
         """The newest value of every (sensor, quantity) pair of one node."""
         stmt = (
             select(
@@ -172,7 +173,7 @@ class Repo:
             rows = (await session.execute(stmt)).mappings().all()
         return [LatestReading.model_validate(dict(row)) for row in rows]
 
-    async def latest_all(self) -> dict[tuple[str, int], list[LatestReading]]:
+    async def latest_all(self) -> dict[tuple[str, str], list[LatestReading]]:
         """`latest` for every node at once, keyed by (building, node_id)."""
         stmt = select(
             LatestReadingRow.building,
@@ -190,7 +191,7 @@ class Repo:
         )
         async with self._sessionmaker() as session:
             rows = (await session.execute(stmt)).mappings().all()
-        result: dict[tuple[str, int], list[LatestReading]] = {}
+        result: dict[tuple[str, str], list[LatestReading]] = {}
         for row in rows:
             key = (row["building"], row["node_id"])
             result.setdefault(key, []).append(LatestReading.model_validate(dict(row)))
@@ -199,7 +200,7 @@ class Repo:
     async def readings(
         self,
         building: str,
-        node_id: int,
+        node_id: str,
         *,
         quantity: str | None,
         since: datetime | None,

@@ -1,5 +1,5 @@
 [
-  {"building": "g29", "node_id": 18, "room": "G29-312"},
-  {"building": "g29", "node_id": 19, "room": "G29-314"},
-  {"building": "g29", "node_id": 20, "room": "G29-335"}
+  {"building": "g29", "node_id": "18", "room": "G29-312"},
+  {"building": "g29", "node_id": "19", "room": "G29-314"},
+  {"building": "g29", "node_id": "20", "room": "G29-335"}
 ]

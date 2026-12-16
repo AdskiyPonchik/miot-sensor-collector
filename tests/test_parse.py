@@ -29,7 +29,7 @@ def test_valid_packet(proc: MIoTProc) -> None:
     batch = proc.parse(message(VALID_PACKET))
 
     assert batch.building == "g29"
-    assert batch.node_id == 18
+    assert batch.node_id == "18"  # stored and served as text
     assert batch.seq == 1042
     assert batch.measured_at is None
     assert batch.received_at == RECEIVED_AT
@@ -152,7 +152,7 @@ def test_unset_node_id_is_parsed_with_warning(
     with caplog.at_level(logging.WARNING, logger="miot_collector.proc.miot"):
         batch = proc.parse(message(packet(node_id=node_id)))
 
-    assert batch.node_id == node_id
+    assert batch.node_id == str(node_id)
     assert "EEPROM" in caplog.text
     assert hex_id in caplog.text
 
@@ -165,4 +165,4 @@ def test_regular_node_id_has_no_warning(proc: MIoTProc, caplog: pytest.LogCaptur
 
 
 def test_unknown_fields_are_ignored(proc: MIoTProc) -> None:
-    assert proc.parse(message(packet(firmware="0.1"))).node_id == 18
+    assert proc.parse(message(packet(firmware="0.1"))).node_id == "18"

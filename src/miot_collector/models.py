@@ -11,7 +11,6 @@ from sqlalchemy import (
     ForeignKeyConstraint,
     Index,
     Integer,
-    SmallInteger,
     Text,
     func,
     text,
@@ -44,12 +43,17 @@ class RawMessage(Base):
 
 
 class Node(Base):
-    """A testbed node, identified by building and the node ID from its EEPROM."""
+    """A device that reports values, identified by building and node ID.
+
+    The node ID is text, so that every kind of source fits: a G29 board sends
+    the byte from its EEPROM and is stored as "18"; a building automation
+    system can use the names of its data points.
+    """
 
     __tablename__ = "nodes"
 
     building: Mapped[str] = mapped_column(Text, primary_key=True)  # 'g29'
-    node_id: Mapped[int] = mapped_column(SmallInteger, primary_key=True)
+    node_id: Mapped[str] = mapped_column(Text, primary_key=True)
     room: Mapped[str | None] = mapped_column(Text)  # from config/node_rooms.json
     first_seen: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_seen: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -85,7 +89,7 @@ class Reading(Base):
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     raw_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("raw_messages.id"))
     building: Mapped[str] = mapped_column(Text)
-    node_id: Mapped[int] = mapped_column(SmallInteger)
+    node_id: Mapped[str] = mapped_column(Text)
     sensor: Mapped[str] = mapped_column(Text)
     quantity: Mapped[str] = mapped_column(Text)
     value: Mapped[float] = mapped_column(Double)
@@ -108,7 +112,7 @@ class LatestReading(Base):
     )
 
     building: Mapped[str] = mapped_column(Text, primary_key=True)
-    node_id: Mapped[int] = mapped_column(SmallInteger, primary_key=True)
+    node_id: Mapped[str] = mapped_column(Text, primary_key=True)
     sensor: Mapped[str] = mapped_column(Text, primary_key=True)
     quantity: Mapped[str] = mapped_column(Text, primary_key=True)
     value: Mapped[float] = mapped_column(Double)

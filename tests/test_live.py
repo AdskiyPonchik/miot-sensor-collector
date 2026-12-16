@@ -11,7 +11,7 @@ RECEIVED_AT = datetime(2026, 12, 6, 15, 42, 10, tzinfo=UTC)
 def batch(seq: int = 1) -> ReadingBatch:
     return ReadingBatch(
         building="g29",
-        node_id=18,
+        node_id="18",
         seq=seq,
         measured_at=None,
         received_at=RECEIVED_AT,
@@ -31,7 +31,7 @@ async def test_message_format() -> None:
         "v": 1,
         "type": "batch",
         "building": "g29",
-        "node_id": 18,
+        "node_id": "18",
         "room": "G29-312",
         "ts": "2026-12-06T15:42:10Z",
         "readings": [{"sensor": "sht3x", "quantity": "temperature", "value": 21.4, "unit": "C"}],

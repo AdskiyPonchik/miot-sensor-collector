@@ -14,7 +14,10 @@ from miot_collector.proc.base import RawMessage
 from miot_collector.proc.g82 import G82Proc
 from miot_collector.proc.miot import MIoTProc
 from miot_collector.repo import Repo
+from miot_collector.schemas import ReadingBatch, SensorReading
 from tests.packets import body
+
+T0 = datetime(2026, 12, 6, 15, 0, tzinfo=UTC)
 
 
 @pytest.fixture
@@ -63,7 +66,7 @@ async def test_valid_packet_is_stored_and_parsed(
     assert readings[0]["received_at"] == raw["received_at"]
 
     [node] = await rows(engine, "SELECT * FROM nodes")
-    assert (node["building"], node["node_id"], node["last_seq"]) == ("g29", 18, 1042)
+    assert (node["building"], node["node_id"], node["last_seq"]) == ("g29", "18", 1042)
     assert node["room"] is None  # this test's repo has no room table loaded
     assert node["first_seen"] == node["last_seen"] == raw["received_at"]
 
@@ -137,7 +140,7 @@ async def test_next_packet_updates_the_node(proc: MIoTProc, engine: AsyncEngine)
 async def test_room_comes_from_the_node_table(proc: MIoTProc, hub: LiveHub, repo: Repo) -> None:
     from miot_collector.config import NodeRoom
 
-    await repo.upsert_node_rooms([NodeRoom(building="g29", node_id=18, room="G29-312")])
+    await repo.upsert_node_rooms([NodeRoom(building="g29", node_id="18", room="G29-312")])
     live = hub.subscribe()
 
     await proc.handle(message(body()))
@@ -238,7 +241,7 @@ async def test_unset_node_id_is_saved_with_warning(
         result = await proc.handle(message(body(node_id=254)))
 
     assert result.status == "ok"
-    assert (await rows(engine, "SELECT node_id FROM nodes")) == [{"node_id": 254}]
+    assert (await rows(engine, "SELECT node_id FROM nodes")) == [{"node_id": "254"}]
     assert "EEPROM" in caplog.text
 
 
@@ -258,3 +261,28 @@ async def test_pending_packet_is_only_stored(repo: Repo, hub: LiveHub, engine: A
     assert await rows(engine, "SELECT * FROM readings") == []
     assert await rows(engine, "SELECT * FROM nodes") == []
     assert live.empty()
+
+
+async def test_text_node_id_without_seq(repo: Repo, engine: AsyncEngine) -> None:
+    """A source other than G29: a data point name as node ID, no packet counter."""
+    raw_id = await repo.save_raw(
+        RawMessage(source="poll", path="https://bas.example/api", body=b"{}", received_at=T0)
+    )
+    batch = ReadingBatch(
+        building="g82",
+        node_id="AHU-1.supply_temp",
+        seq=None,
+        measured_at=None,
+        received_at=T0,
+        experiment_id=None,
+        readings=[SensorReading(sensor="ahu1", quantity="temperature", value=35.5, unit="C")],
+        errors=[],
+    )
+
+    assert await repo.save_batch(raw_id, batch) is None  # no room configured
+
+    assert await rows(engine, "SELECT building, node_id, last_seq FROM nodes") == [
+        {"building": "g82", "node_id": "AHU-1.supply_temp", "last_seq": None}
+    ]
+    [latest] = await repo.latest("g82", "AHU-1.supply_temp")
+    assert (latest.quantity, latest.value) == ("temperature", 35.5)

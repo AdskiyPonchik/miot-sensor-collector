@@ -111,7 +111,9 @@ The building comes from the path, not from the body.
 Types are checked strictly (`"18"` is not a number). Names, codes and units
 are printable ASCII (`C`, `%RH`, `hPa`, `Ohm`); `value` must be a finite
 number. Unknown extra fields are ignored. A node is identified by the pair
-`(building, node_id)`.
+`(building, node_id)`. In the packet `node_id` is a number; the backend stores
+and serves it as text (`18` -> `"18"`), the type used for every source (see
+"API for Unity").
 
 Answers of the receiver:
 
@@ -178,6 +180,11 @@ time of a measurement: `measured_at` when the node had a clock, else
 | GET | `/nodes/{building}/{node_id}/readings` | history, newest first; filters `quantity`, `from` (inclusive), `to` (exclusive), `limit` (default 500, max 5000) |
 | WS | `/ws` | first a `snapshot`, then a `batch` per packet |
 
+- `node_id` is a string for every building: a G29 node is `"18"`, a data
+  point of a building automation system can be a name. It has 1 to 64
+  characters out of `A-Z a-z 0-9 . _ : ~ -`, so it can be put into a URL as
+  it is; anything else in the path gives 422. Nodes are listed by building,
+  numeric IDs in numeric order.
 - `online` is true when the last packet is less than `OFFLINE_AFTER_S` (30 s,
   three send intervals) old.
 - A node that is not known in the path gives 404. Nodes from
@@ -196,8 +203,8 @@ uv run python -m websockets ws://localhost:8000/api/v1/ws
 WebSocket messages carry their version `v`:
 
 ```json
-{"v": 1, "type": "snapshot", "nodes": [{"building": "g29", "node_id": 18, "room": "G29-312", "last_seen": "2026-12-06T15:42:10Z", "online": true, "latest": [{"sensor": "sht3x", "quantity": "temperature", "value": 21.41, "unit": "C", "ts": "2026-12-06T15:42:10Z"}]}]}
-{"v": 1, "type": "batch", "building": "g29", "node_id": 18, "room": "G29-312", "ts": "2026-12-06T15:42:20Z", "readings": [...], "errors": [...]}
+{"v": 1, "type": "snapshot", "nodes": [{"building": "g29", "node_id": "18", "room": "G29-312", "last_seen": "2026-12-06T15:42:10Z", "online": true, "latest": [{"sensor": "sht3x", "quantity": "temperature", "value": 21.41, "unit": "C", "ts": "2026-12-06T15:42:10Z"}]}]}
+{"v": 1, "type": "batch", "building": "g29", "node_id": "18", "room": "G29-312", "ts": "2026-12-06T15:42:20Z", "readings": [...], "errors": [...]}
 ```
 
 The client is subscribed before the snapshot is read, so no batch is lost
@@ -223,10 +230,11 @@ default, so `.env` is optional.
 
 `config/node_rooms.json` maps nodes to rooms. The entries are placeholders
 until the lab provides the real table; they are upserted into `nodes.room` at
-every start (rooms only, nothing is deleted):
+every start (rooms only, nothing is deleted). `node_id` may be written as text
+or, for G29, as a number:
 
 ```json
-[{"building": "g29", "node_id": 18, "room": "G29-312"}]
+[{"building": "g29", "node_id": "18", "room": "G29-312"}]
 ```
 
 ## Database
