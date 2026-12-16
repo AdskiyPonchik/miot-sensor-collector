@@ -8,12 +8,14 @@ from fastapi.responses import JSONResponse
 
 from miot_collector import db
 from miot_collector.models import Node
+from miot_collector.proc.poll import PollProc
 from miot_collector.repo import Repo
 from miot_collector.schemas import (
     NODE_ID_MAX_LENGTH,
     NODE_ID_PATTERN,
     LatestReading,
     NodeOut,
+    PollStatus,
     ReadingOut,
 )
 
@@ -62,10 +64,18 @@ async def _existing_node(repo: Repo, building: str, node_id: str) -> Node:
 @router.get("/health", tags=["service"])
 async def health(request: Request) -> JSONResponse:
     db_ok = await db.ping(request.app.state.engine)
+    pollers: dict[str, PollProc] = request.app.state.pollers
+    polls = {
+        building: PollStatus.model_validate(poller.state, from_attributes=True).model_dump(
+            mode="json"
+        )
+        for building, poller in pollers.items()
+    }
     # ASSUMPTION: without the database the service cannot do its job, so the
-    # health check answers 503 (the body still says what is wrong).
+    # health check answers 503 (the body still says what is wrong). A failing
+    # poll is reported, but does not change the status: the API still works.
     return JSONResponse(
-        {"status": "ok" if db_ok else "degraded", "db": db_ok},
+        {"status": "ok" if db_ok else "degraded", "db": db_ok, "polls": polls},
         status_code=200 if db_ok else 503,
     )
 

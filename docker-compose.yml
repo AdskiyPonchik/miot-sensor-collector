@@ -31,7 +31,9 @@ services:
     environment:
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-miot}:${POSTGRES_PASSWORD:-miot}@db:5432/${POSTGRES_DB:-miot}
       OFFLINE_AFTER_S: ${OFFLINE_AFTER_S:-30}
-      G82_TOKEN: ${G82_TOKEN:-}
+      G82_API_URL: ${G82_API_URL:-}
+      G82_POLL_INTERVAL_S: ${G82_POLL_INTERVAL_S:-30}
+      G82_API_HEADERS: ${G82_API_HEADERS:-{}}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
     ports:
       # The nodes post to this port, so it listens on all interfaces.

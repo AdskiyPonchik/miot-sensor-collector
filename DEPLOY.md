@@ -56,9 +56,8 @@ That is roughly 1 GB per node and month, 3 GB a month for three nodes.
   can read the data and send packets.
 - PostgreSQL stays local. With Docker it is published on `127.0.0.1:5433`
   only, for `psql` on the VM.
-- Later, the G82 data from Siemens will arrive from the internet at
-  `/api/v1/ingest/g82` (with a token). That will need HTTPS through a reverse
-  proxy; it is not needed now.
+- **Outbound** to the university's API with the data of G82 (`G82_API_URL`):
+  the backend fetches it every 30 s. Nothing has to reach the VM for G82.
 
 ## Installation with Docker
 

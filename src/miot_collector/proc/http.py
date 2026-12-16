@@ -6,18 +6,13 @@ from datetime import UTC, datetime
 
 from fastapi import Request
 from fastapi.responses import JSONResponse
-from sqlalchemy.exc import SQLAlchemyError
 
-from miot_collector.proc.base import Proc, RawMessage
+from miot_collector.proc.base import DB_ERRORS, Proc, RawMessage
 from miot_collector.schemas import IngestResponse
 
 log = logging.getLogger(__name__)
 
 MAX_BODY_BYTES = 16 * 1024
-
-# What counts as "the database is unavailable": driver and SQLAlchemy errors,
-# refused connections and timeouts (both are OSError).
-DB_ERRORS = (SQLAlchemyError, OSError)
 
 
 async def read_body(request: Request, limit: int) -> bytes | None:
@@ -42,22 +37,7 @@ STATUS_CODES = {"ok": 201, "pending": 202, "failed": 422}
 class HTTPProc(Proc, ABC):
     source = "http"
 
-    def authorized(self, request: Request) -> bool:
-        """Whether the sender may post here. Open by default: the G29 nodes send no token."""
-        return True
-
     async def ingest(self, request: Request) -> JSONResponse:
-        if not self.authorized(request):
-            log.warning(
-                "rejected a packet on %s from %s: missing or wrong token",
-                request.url.path,
-                request.client.host if request.client else "?",
-            )
-            return JSONResponse(
-                {"detail": "missing or wrong token"},
-                status_code=401,
-                headers={"WWW-Authenticate": "Bearer"},
-            )
         # Read the body as bytes, not through a pydantic body parameter: a
         # broken packet must still reach save_raw().
         received_at = datetime.now(UTC)

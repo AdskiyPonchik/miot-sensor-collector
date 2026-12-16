@@ -247,9 +247,12 @@ async def test_unset_node_id_is_saved_with_warning(
 
 async def test_pending_packet_is_only_stored(repo: Repo, hub: LiveHub, engine: AsyncEngine) -> None:
     live = hub.subscribe()
-    g82 = G82Proc(repo, hub, token="t")
+    g82 = G82Proc(repo, hub, url="https://bas.example/api", interval_s=30)
     msg = RawMessage(
-        source="http", path="/api/v1/ingest/g82", body=b'{"x": 1}', received_at=datetime.now(UTC)
+        source="poll",
+        path="https://bas.example/api",
+        body=b'{"x": 1}',
+        received_at=datetime.now(UTC),
     )
 
     result = await g82.handle(msg)

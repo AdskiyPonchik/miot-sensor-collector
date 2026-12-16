@@ -23,9 +23,14 @@ class Settings(BaseSettings):
     # Mapping "node -> room", upserted into `nodes.room` at startup.
     node_rooms_path: Path = Path("config/node_rooms.json")
 
-    # Shared secret Siemens sends for building G82 (`Authorization: Bearer ...`).
-    # Unset or empty: POST /api/v1/ingest/g82 rejects every packet.
-    g82_token: str | None = None
+    # Building G82: the university's API that the backend polls for the data
+    # of the building automation. Unset or empty: G82 is not polled.
+    g82_api_url: str | None = None
+    # Seconds from one request to the next.
+    g82_poll_interval_s: float = Field(default=30.0, gt=0)
+    # Extra HTTP headers of every request, for example for authentication, as a
+    # JSON object: G82_API_HEADERS={"Authorization": "Bearer <token>"}
+    g82_api_headers: dict[str, str] = {}
 
     log_level: str = "INFO"
 

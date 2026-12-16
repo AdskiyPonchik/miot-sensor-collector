@@ -1,20 +1,23 @@
 """Integration tests of the HTTP and WebSocket API on the test database."""
 
 import json
+import threading
 import time
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from miot_collector.config import Settings
 from miot_collector.main import create_app
 from miot_collector.proc.http import MAX_BODY_BYTES
-from tests.conftest import G82_TOKEN, sql
+from tests.conftest import sql
 from tests.packets import body, packet
 
 INGEST = "/api/v1/ingest/g29"
-INGEST_G82 = "/api/v1/ingest/g82"
 JSON = {"Content-Type": "application/json"}
 
 
@@ -33,7 +36,7 @@ def test_health(client: TestClient) -> None:
     response = client.get("/api/v1/health")
 
     assert response.status_code == 200
-    assert response.json() == {"status": "ok", "db": True}
+    assert response.json() == {"status": "ok", "db": True, "polls": {}}  # G82_API_URL not set
 
 
 def test_ingest_valid_packet(client: TestClient, clean_db: str) -> None:
@@ -93,69 +96,77 @@ def test_database_down(tmp_path: Path) -> None:
 
         health = client.get("/api/v1/health")
         assert health.status_code == 503
-        assert health.json() == {"status": "degraded", "db": False}
+        assert health.json() == {"status": "degraded", "db": False, "polls": {}}
 
         assert client.get("/api/v1/nodes").status_code == 503
 
 
-# --- G82 (Siemens) ---------------------------------------------------------------
+# --- G82: fetched by the backend, not posted ---------------------------------------
 
 
-def post_g82(client: TestClient, data: bytes, token: str | None = G82_TOKEN):
-    headers = dict(JSON)
-    if token is not None:
-        headers["Authorization"] = f"Bearer {token}"
-    return client.post(INGEST_G82, content=data, headers=headers)
+def test_g82_cannot_be_posted_to(client: TestClient, clean_db: str) -> None:
+    response = post(client, b'{"x": 1}', path="/api/v1/ingest/g82")
 
-
-def test_g82_json_is_stored_pending(client: TestClient, clean_db: str) -> None:
-    response = post_g82(client, b'[{"point": "B82.R1.Temp", "value": 21.5}]')
-
-    assert response.status_code == 202
-    assert response.json() == {"raw_id": 1, "status": "pending"}
-    [raw] = sql(clean_db, "SELECT path, payload, payload_text, parse_status FROM raw_messages")
-    assert raw == {
-        "path": INGEST_G82,
-        "payload": [{"point": "B82.R1.Temp", "value": 21.5}],
-        "payload_text": None,
-        "parse_status": "pending",
-    }
-    assert sql(clean_db, "SELECT count(*) AS n FROM readings") == [{"n": 0}]
-    assert sql(clean_db, "SELECT count(*) AS n FROM nodes WHERE building = 'g82'") == [{"n": 0}]
-
-
-def test_g82_not_json_is_stored_failed(client: TestClient, clean_db: str) -> None:
-    response = post_g82(client, b"<xml/>")
-
-    assert response.status_code == 422
-    assert response.json()["status"] == "failed"
-    assert sql(clean_db, "SELECT payload_text, parse_status FROM raw_messages") == [
-        {"payload_text": "<xml/>", "parse_status": "failed"}
-    ]
-
-
-def test_g82_without_right_token_stores_nothing(client: TestClient, clean_db: str) -> None:
-    for token in (None, "wrong"):
-        response = post_g82(client, b"{}", token=token)
-
-        assert response.status_code == 401
-        assert response.headers["www-authenticate"] == "Bearer"
+    assert response.status_code == 404
     assert sql(clean_db, "SELECT count(*) AS n FROM raw_messages") == [{"n": 0}]
 
 
-def test_g82_token_is_checked_before_the_size(client: TestClient) -> None:
-    response = post_g82(client, b" " * (MAX_BODY_BYTES + 1), token="wrong")
+@pytest.fixture
+def fake_g82_api() -> Iterator[str]:
+    """A real HTTP server on localhost that answers every GET with one JSON document."""
 
-    assert response.status_code == 401
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            body = b'{"points": [{"id": "B82.R204.Temp", "value": 21.5}]}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args: object) -> None:
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield f"http://127.0.0.1:{server.server_port}/api/values"
+    server.shutdown()
+    server.server_close()
 
 
-def test_g82_without_configured_token_rejects_all(settings: Settings, clean_db: str) -> None:
-    unset = settings.model_copy(update={"g82_token": None})
-    with TestClient(create_app(unset)) as client:
-        assert post_g82(client, b"{}").status_code == 401
-        assert post_g82(client, b"{}", token="").status_code == 401
-        assert post(client, body()).status_code == 201  # G29 needs no token
-    assert sql(clean_db, "SELECT count(*) AS n FROM raw_messages") == [{"n": 1}]
+def wait_for_poll(client: TestClient, key: str) -> dict:
+    """The g82 entry of the health check once `key` is set; the poller runs in the background."""
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        state = client.get("/api/v1/health").json()["polls"]["g82"]
+        if state[key] is not None:
+            return state
+        time.sleep(0.02)
+    raise AssertionError(f"the poller set no {key} within 5 s")
+
+
+def test_g82_is_polled_and_stored(settings: Settings, clean_db: str, fake_g82_api: str) -> None:
+    polling = settings.model_copy(update={"g82_api_url": fake_g82_api, "g82_poll_interval_s": 0.05})
+    with TestClient(create_app(polling)) as client:
+        state = wait_for_poll(client, "last_ok")
+
+    assert state["url"] == fake_g82_api
+    assert state["last_error"] is None
+    stored = sql(clean_db, "SELECT DISTINCT source, path, parse_status FROM raw_messages")
+    assert stored == [{"source": "poll", "path": fake_g82_api, "parse_status": "pending"}]
+
+
+def test_g82_failure_is_reported_in_health(settings: Settings, clean_db: str) -> None:
+    unreachable = "http://127.0.0.1:9/api/values"  # the discard port: nothing listens
+    polling = settings.model_copy(update={"g82_api_url": unreachable})
+    with TestClient(create_app(polling)) as client:
+        state = wait_for_poll(client, "last_error")
+        health = client.get("/api/v1/health")
+
+    assert health.status_code == 200  # the API itself still works
+    assert state["last_ok"] is None
+    assert sql(clean_db, "SELECT count(*) AS n FROM raw_messages") == [{"n": 0}]
 
 
 # --- REST for Unity ---------------------------------------------------------------

@@ -1,8 +1,9 @@
 # miot-sensor-collector
 
-Python backend for the Campus Digital Twin: receives and stores the sensor data
-sent by the boards running the firmware (separate repository) and by the
-Siemens systems of building G82, and serves it to Unity.
+Python backend for the Campus Digital Twin: collects and stores the sensor
+data of the MIoT boards in G29 (they post it, the firmware is a separate
+repository) and of the building automation of G82 (the backend fetches it
+from the university's API), and serves it to Unity.
 
 Upstream repository (GitLab, OVGU):
 https://code.ovgu.de/comsys-group/campus-digital-twin/miot-sensor-collector
@@ -18,9 +19,12 @@ node (G29) --HTTP POST--> /api/v1/ingest/g29 --> MIoTProc.handle()
                                                    4. LiveHub ------> WebSocket /api/v1/ws
 Unity <-- REST /api/v1/nodes/... <-- PostgreSQL
 
-Siemens (G82) --HTTP POST + token--> /api/v1/ingest/g82 --> G82Proc.handle()
+backend --GET every 30 s--> university API (G82) --> G82Proc.handle()
                                                    raw_messages only, until the format is known
 ```
+
+Architecture, data flows and database schema with diagrams:
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 Installing it on a server: [DEPLOY.md](DEPLOY.md).
 
@@ -43,7 +47,7 @@ The interactive API docs are at http://localhost:8000/docs.
 
 | Port | What | Reachable from |
 |---|---|---|
-| 8000 | API; the nodes and Siemens post here | the network (`APP_PORT`) |
+| 8000 | API; the nodes post here, Unity reads here | the network (`APP_PORT`) |
 | 5433 | Postgres, for tests and `psql` | localhost only (`DB_PORT`) |
 
 Postgres is published on 5433, not 5432, so that it does not collide with
@@ -136,34 +140,44 @@ curl -i localhost:8000/api/v1/ingest/g29 -H 'Content-Type: application/json' \
 curl -i localhost:8000/api/v1/ingest/g29 -H 'Content-Type: application/json' -d '{oops'
 ```
 
-## Building G82 (Siemens)
+## Building G82 (building automation)
 
-Siemens posts the data of G82 itself, from the internet, to
-`POST /api/v1/ingest/g82`. Their format is not known yet, so the receiver
-only keeps what arrives: every JSON body (object or array, at most 16 KB) is
-stored in `raw_messages` with `parse_status` `pending`, and nothing goes to
-`readings`, `nodes` or the WebSocket. When a sample of their packets is
-there, `G82Proc.parse()` gets written and the pending rows can be parsed.
+The data of G82 is not posted to the backend: the backend fetches it. Every
+`G82_POLL_INTERVAL_S` seconds (30) it sends `GET <G82_API_URL>` with the
+headers from `G82_API_HEADERS` and stores the answer. Without `G82_API_URL`
+G82 is not polled (a warning at the start says so).
 
-Every request needs the shared secret from `G82_TOKEN`:
-`Authorization: Bearer <token>`. Without `G82_TOKEN` the endpoint rejects
-everything. The token travels in clear text over plain HTTP, so on the
-internet the API has to sit behind HTTPS (a reverse proxy on the VM).
+The format of the answer is not known yet, so nothing is parsed: every
+answer is stored in `raw_messages` (`source` `poll`, `path` the URL) with
+`parse_status` `pending`, and nothing goes to `readings`, `nodes` or the
+WebSocket. When a sample is there, `G82Proc.parse()` gets written and the
+pending rows can be parsed.
 
-| Code | When | Raw packet stored |
+| Answer of the API | Stored | `parse_status` |
 |---|---|---|
-| 202 | stored, not parsed: `{"raw_id": 125, "status": "pending"}` | yes |
-| 401 | token missing or wrong | no |
-| 422 | body is not JSON: `{"raw_id": 126, "status": "failed", "error": "..."}` | yes |
-| 413, 503 | as for G29 | no |
+| 200 with JSON | yes | `pending` |
+| 200, not JSON | yes, as text | `failed` |
+| any other status, no answer within 10 s, more than 1 MB | no | |
+
+A failure is logged once, and once more when the API answers again. The
+health check shows the state of every polled source:
 
 ```sh
-curl -i localhost:8000/api/v1/ingest/g82 -H "Authorization: Bearer $G82_TOKEN" \
-  -H 'Content-Type: application/json' -d '{"anything": [1, 2, 3]}'
+curl localhost:8000/api/v1/health
+# {"status":"ok","db":true,"polls":{"g82":{"url":"https://.../values",
+#   "last_ok":"2026-12-16T10:00:30Z","last_error":null,"last_error_at":null}}}
+```
 
-# what Siemens has sent so far
+Credentials go either into the URL (`https://user:password@host/...` or an
+API key in the query) or into the headers, for example
+`G82_API_HEADERS={"Authorization": "Bearer <token>"}`. They stay in the
+settings: logs, the health check and `raw_messages` show the URL without
+user, password and query.
+
+```sh
+# what the API has answered so far
 docker compose exec db psql -U miot -d miot -c \
-  "SELECT id, received_at, payload FROM raw_messages WHERE path = '/api/v1/ingest/g82' ORDER BY id DESC LIMIT 5"
+  "SELECT id, received_at, payload FROM raw_messages WHERE source = 'poll' ORDER BY id DESC LIMIT 5"
 ```
 
 ## API for Unity
@@ -225,7 +239,9 @@ default, so `.env` is optional.
 | `DATABASE_URL` | `postgresql+asyncpg://miot:miot@localhost:5433/miot` | app, Alembic, tests; Compose sets its own for the container |
 | `OFFLINE_AFTER_S` | `30` | app |
 | `NODE_ROOMS_PATH` | `config/node_rooms.json` | app |
-| `G82_TOKEN` | empty: G82 rejects everything | app: token Siemens sends for G82 |
+| `G82_API_URL` | empty: G82 is not polled | app: the API with the data of G82 |
+| `G82_POLL_INTERVAL_S` | `30` | app: seconds from one request to the next |
+| `G82_API_HEADERS` | `{}` | app: extra headers as a JSON object, e.g. for a token |
 | `LOG_LEVEL` | `INFO` | app |
 
 `config/node_rooms.json` maps nodes to rooms. The entries are placeholders
@@ -312,11 +328,15 @@ On GitLab the jobs need a runner with the Docker executor (`image:` and
 
 `Proc` (in `proc/base.py`) owns the pipeline: `handle()` stores the raw
 packet, calls `parse()`, stores the batch and publishes it. A transport class
-(`HTTPProc`) turns what it receives into a `RawMessage`; a building class
-(`MIoTProc`) only implements `parse()`. Another HTTP building is one more
-subclass of `HTTPProc`, registered in `main.py`. `parse()` returning `None`
-keeps the packet `pending` (G82 for now); overriding `authorized()` makes the
-building require a token.
+turns what it gets into a `RawMessage`: `HTTPProc` for sources that post to
+the backend, `PollProc` for APIs the backend fetches. A building class only
+implements `parse()`: `MIoTProc` (an `HTTPProc`), `G82Proc` (a `PollProc`).
+Another source is one more subclass of either, registered in `main.py`: in
+`procs` (served at `POST /api/v1/ingest/{building}`) or in `pollers` (started
+as a background task). `parse()` returning `None` keeps the packet `pending`
+(G82 for now). A source that has no node ID of 0-255 uses its own text IDs
+(see `node_id` in "API for Unity"). More in
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Layout
 
@@ -327,15 +347,18 @@ src/miot_collector/
   main.py                       FastAPI app, Proc registry, lifespan
   config.py                     settings, node_rooms.json loader
   db.py                         engine, sessions
-  models.py                     ORM: RawMessage, Node, Reading
+  models.py                     ORM: RawMessage, Node, Reading, LatestReading
   schemas.py                    PacketV1, ReadingBatch, API and WebSocket messages
   repo.py                       all SQL
   live.py                       LiveHub
   proc/base.py                  Proc, RawMessage, ParseError
-  proc/http.py                  HTTPProc
+  proc/http.py                  HTTPProc: sources that post
+  proc/poll.py                  PollProc: APIs the backend fetches
   proc/miot.py                  MIoTProc (G29)
-  proc/g82.py                   G82Proc (Siemens): token check, raw storage only
+  proc/g82.py                   G82Proc (building automation): raw storage only
   api/ingest.py, rest.py, ws.py
 tools/simulate_nodes.py         simulated G29 nodes
+tools/make_package.sh           deployment package from a commit
+docs/ARCHITECTURE.md            architecture, data flows, database schema
 tests/                          pytest
 ```

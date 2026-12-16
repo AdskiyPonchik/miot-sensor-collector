@@ -123,6 +123,15 @@ class ReadingOut(BaseModel):
     raw_id: int
 
 
+class PollStatus(BaseModel):
+    """State of one polled source in /api/v1/health."""
+
+    url: str  # without user, password and query
+    last_ok: datetime | None  # last answer that was stored
+    last_error: str | None  # why the last request failed; None once it works again
+    last_error_at: datetime | None
+
+
 # --- WebSocket messages (/api/v1/ws) ---------------------------------------------
 # Versioned by `v`; a client first gets one snapshot, then a batch per packet.
 

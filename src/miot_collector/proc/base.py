@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, NoReturn, final
 
+from sqlalchemy.exc import SQLAlchemyError
+
 from miot_collector.schemas import ReadingBatch
 
 if TYPE_CHECKING:
@@ -15,13 +17,17 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
+# What counts as "the database is unavailable": driver and SQLAlchemy errors,
+# refused connections and timeouts (both are OSError).
+DB_ERRORS = (SQLAlchemyError, OSError)
+
 
 @dataclass(frozen=True, slots=True)
 class RawMessage:
     """A packet exactly as the transport received it."""
 
-    source: str  # 'http'
-    path: str  # '/api/v1/ingest/g29'
+    source: str  # 'http' or 'poll'
+    path: str  # '/api/v1/ingest/g29', or the URL that was polled
     body: bytes
     received_at: datetime
 
@@ -40,12 +46,13 @@ class HandleResult:
 class Proc(ABC):
     """Owns the whole pipeline (`handle`). Subclasses only say how to parse.
 
-    Transport classes (HTTPProc) turn whatever they receive into a RawMessage
-    and call `handle`; building classes (MIoTProc) implement `parse`.
+    Transport classes turn whatever they get into a RawMessage and call
+    `handle`: HTTPProc for sources that post to us, PollProc for APIs the
+    backend fetches. Building classes (MIoTProc, G82Proc) implement `parse`.
     """
 
     building: ClassVar[str]  # 'g29'
-    source: ClassVar[str]  # 'http'
+    source: ClassVar[str]  # 'http' or 'poll'
 
     def __init__(self, repo: "Repo", hub: "LiveHub") -> None:
         self.repo = repo
