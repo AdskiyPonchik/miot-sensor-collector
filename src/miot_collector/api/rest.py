@@ -6,7 +6,7 @@ from typing import Annotated
 from fastapi import APIRouter, HTTPException, Path, Query, Request
 from fastapi.responses import JSONResponse
 
-from miot_collector import db
+from miot_collector import __version__, db
 from miot_collector.models import Node
 from miot_collector.proc.poll import PollProc
 from miot_collector.repo import Repo
@@ -75,7 +75,12 @@ async def health(request: Request) -> JSONResponse:
     # health check answers 503 (the body still says what is wrong). A failing
     # poll is reported, but does not change the status: the API still works.
     return JSONResponse(
-        {"status": "ok" if db_ok else "degraded", "db": db_ok, "polls": polls},
+        {
+            "status": "ok" if db_ok else "degraded",
+            "version": __version__,
+            "db": db_ok,
+            "polls": polls,
+        },
         status_code=200 if db_ok else 503,
     )
 

@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from miot_collector import __version__
 from miot_collector.config import Settings
 from miot_collector.main import create_app
 from miot_collector.proc.http import MAX_BODY_BYTES
@@ -36,7 +37,12 @@ def test_health(client: TestClient) -> None:
     response = client.get("/api/v1/health")
 
     assert response.status_code == 200
-    assert response.json() == {"status": "ok", "db": True, "polls": {}}  # G82_API_URL not set
+    assert response.json() == {
+        "status": "ok",
+        "version": __version__,
+        "db": True,
+        "polls": {},  # G82_API_URL not set
+    }
 
 
 def test_ingest_valid_packet(client: TestClient, clean_db: str) -> None:
@@ -96,7 +102,12 @@ def test_database_down(tmp_path: Path) -> None:
 
         health = client.get("/api/v1/health")
         assert health.status_code == 503
-        assert health.json() == {"status": "degraded", "db": False, "polls": {}}
+        assert health.json() == {
+            "status": "degraded",
+            "version": __version__,
+            "db": False,
+            "polls": {},
+        }
 
         assert client.get("/api/v1/nodes").status_code == 503
 

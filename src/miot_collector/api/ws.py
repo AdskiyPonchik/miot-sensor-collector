@@ -8,7 +8,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from miot_collector.api.rest import node_out
 from miot_collector.live import LiveHub, Message
-from miot_collector.proc.http import DB_ERRORS
+from miot_collector.proc.base import DB_ERRORS
 from miot_collector.repo import Repo
 from miot_collector.schemas import SnapshotMessage, SnapshotNode
 
