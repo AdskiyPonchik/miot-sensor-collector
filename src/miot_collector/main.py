@@ -34,6 +34,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             level=settings.log_level.upper(),
             format="%(asctime)s %(levelname)s %(name)s: %(message)s",
         )
+        # httpx logs every request with its full URL at INFO, the API key of a
+        # polled source included. The pollers log their own, cleaned URL.
+        for name in ("httpx", "httpcore"):
+            logging.getLogger(name).setLevel(logging.WARNING)
         engine = make_engine(settings.database_url)
         repo = Repo(make_sessionmaker(engine))
         hub = LiveHub()

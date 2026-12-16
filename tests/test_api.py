@@ -1,6 +1,7 @@
 """Integration tests of the HTTP and WebSocket API on the test database."""
 
 import json
+import logging
 import threading
 import time
 from collections.abc import Iterator
@@ -166,6 +167,21 @@ def test_g82_is_polled_and_stored(settings: Settings, clean_db: str, fake_g82_ap
     assert state["last_error"] is None
     stored = sql(clean_db, "SELECT DISTINCT source, path, parse_status FROM raw_messages")
     assert stored == [{"source": "poll", "path": fake_g82_api, "parse_status": "pending"}]
+
+
+def test_g82_api_key_stays_out_of_the_log(
+    settings: Settings, clean_db: str, fake_g82_api: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    with_key = fake_g82_api + "?apikey=k-123-secret"
+    polling = settings.model_copy(update={"g82_api_url": with_key, "g82_poll_interval_s": 0.05})
+    with TestClient(create_app(polling)) as client:
+        state = wait_for_poll(client, "last_ok")
+
+    assert state["url"] == fake_g82_api
+    assert f"polling {fake_g82_api} every" in caplog.text
+    # httpx logs every request with its full URL unless the app quiets it
+    assert "k-123-secret" not in caplog.text
 
 
 def test_g82_failure_is_reported_in_health(settings: Settings, clean_db: str) -> None:
