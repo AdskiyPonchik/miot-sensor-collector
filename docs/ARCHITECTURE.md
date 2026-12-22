@@ -219,7 +219,7 @@ sequenceDiagram
     U->>A: GET /api/v1/nodes
     A->>DB: nodes
     A-->>U: building, node_id, room, last_seen, online
-    U->>A: GET /api/v1/nodes/{building}/{node_id}/readings?quantity=&from=&to=
+    U->>A: GET /api/v1/nodes/{building}/{node_id}/readings?quantity=&from=&to=&before_id=
     A->>DB: readings, newest first
     A-->>U: history
     U->>A: WebSocket /api/v1/ws
@@ -299,7 +299,10 @@ erDiagram
 Rules worth knowing:
 
 - **Time of a value** (`ts` in the API) is `measured_at` when the source had a
-  clock, else `received_at`: `coalesce(measured_at, received_at)`. The
+  clock, else `received_at`: `coalesce(measured_at, received_at)`. A G29
+  time that is more than 5 min ahead of the arrival or more than 24 h behind
+  it is dropped (the raw packet keeps it), so a wrong clock cannot block
+  `latest_readings`. The
   history indexes `readings_node_q_ts` and `readings_node_ts` are built on
   exactly this expression.
 - **`latest_readings`** keeps the newest measurement, not the last arrival: a

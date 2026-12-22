@@ -112,6 +112,7 @@ class LatestReading(BaseModel):
 
 
 class ReadingOut(BaseModel):
+    id: int  # for paging, see `before_id`
     sensor: str
     quantity: str
     value: float

@@ -27,8 +27,12 @@ def post(client: TestClient, data: bytes, path: str = INGEST):
     return client.post(path, content=data, headers=JSON)
 
 
+# A recent full hour: a measurement time far from the arrival time is not used.
+HOUR = datetime.now(UTC).replace(minute=0, second=0, microsecond=0) - timedelta(hours=2)
+
+
 def at(minute: int, second: int = 0) -> str:
-    return f"2026-12-06T15:{minute:02d}:{second:02d}Z"
+    return (HOUR + timedelta(minutes=minute, seconds=second)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 # --- health and ingest ------------------------------------------------------------
@@ -259,6 +263,7 @@ def test_readings_history(client: TestClient) -> None:
     assert len(temperature) == 10
     assert {r["quantity"] for r in temperature} == {"temperature"}
     assert set(temperature[0]) == {
+        "id",
         "sensor",
         "quantity",
         "value",
@@ -280,11 +285,64 @@ def test_readings_history(client: TestClient) -> None:
     assert client.get(url, params={"limit": 0}).status_code == 422
 
 
+def test_paging_loses_and_repeats_nothing(client: TestClient) -> None:
+    for minute in range(1, 8):  # 7 packets with 5 values each, all with one time per packet
+        post(client, body(measured_at=at(minute), seq=minute))
+    url = "/api/v1/nodes/g29/18/readings"
+    everything = client.get(url).json()
+    assert len(everything) == 35
+
+    for query in ({}, {"quantity": "temperature"}):
+        expected = client.get(url, params=query).json()
+        paged: list[dict] = []
+        page = client.get(url, params={**query, "limit": 3}).json()  # ends inside a packet
+        while page:
+            paged += page
+            after = {"to": page[-1]["ts"], "before_id": page[-1]["id"]}
+            page = client.get(url, params={**query, **after, "limit": 3}).json()
+        assert paged == expected
+
+
+def test_before_id_needs_to(client: TestClient) -> None:
+    post(client, body())
+    url = "/api/v1/nodes/g29/18/readings"
+    assert client.get(url, params={"before_id": 3}).status_code == 422
+    assert client.get(url, params={"before_id": 0, "to": at(1)}).status_code == 422
+
+
+@pytest.mark.parametrize("wrong", ["2036-01-01T00:00:00Z", "1970-01-01T00:00:05Z"])
+def test_wrong_clock_does_not_freeze_latest(client: TestClient, wrong: str) -> None:
+    def temperature(value: float) -> list[dict]:
+        return [{"sensor": "sht3x", "quantity": "temperature", "value": value, "unit": "C"}]
+
+    assert post(client, body(readings=temperature(20.0))).status_code == 201
+    assert post(client, body(measured_at=wrong, readings=temperature(99.0))).status_code == 201
+    url = "/api/v1/nodes/g29/18/latest"
+    assert client.get(url).json()[0]["value"] == 99.0  # the value counts, its time does not
+
+    assert post(client, body(readings=temperature(21.0))).status_code == 201
+    assert client.get(url).json()[0]["value"] == 21.0
+
+
+@pytest.mark.parametrize("edge", ["0001-01-01T00:00:00+05:00", "9999-12-31T23:59:59-05:00"])
+def test_measured_at_at_the_edge_of_the_calendar(client: TestClient, edge: str) -> None:
+    assert post(client, body(measured_at=edge)).status_code == 201
+
+
+def test_unpaired_surrogate_is_stored(client: TestClient, clean_db: str) -> None:
+    data = b'{"v": 1, "x": "\\ud800"}'
+
+    assert post(client, data).status_code == 422
+
+    [raw] = sql(clean_db, "SELECT payload, payload_text, parse_status FROM raw_messages")
+    assert raw == {"payload": None, "payload_text": data.decode(), "parse_status": "failed"}
+
+
 def test_readings_time_without_offset_is_utc(client: TestClient) -> None:
     post(client, body(measured_at=at(3)))
 
     rows = client.get(
-        "/api/v1/nodes/g29/18/readings", params={"from": "2026-12-06T15:03:00"}
+        "/api/v1/nodes/g29/18/readings", params={"from": at(3).removesuffix("Z")}
     ).json()
 
     assert len(rows) == 5

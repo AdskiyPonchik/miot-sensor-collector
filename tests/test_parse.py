@@ -2,7 +2,7 @@
 
 import json
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -90,6 +90,26 @@ def test_measured_at_is_converted_to_utc(proc: MIoTProc) -> None:
     assert batch.ts == batch.measured_at
 
 
+@pytest.mark.parametrize(
+    ("offset", "trusted"),
+    [
+        (timedelta(minutes=5), True),
+        (timedelta(minutes=5, seconds=1), False),
+        (-timedelta(hours=24), True),
+        (-timedelta(hours=24, seconds=1), False),
+    ],
+)
+def test_measured_at_far_from_the_arrival_is_dropped(
+    proc: MIoTProc, caplog: pytest.LogCaptureFixture, offset: timedelta, trusted: bool
+) -> None:
+    measured_at = RECEIVED_AT + offset
+    batch = proc.parse(message(packet(measured_at=measured_at.isoformat())))
+
+    assert batch.measured_at == (measured_at if trusted else None)
+    assert batch.ts == (measured_at if trusted else RECEIVED_AT)
+    assert ("measured_at" in caplog.text) is not trusted
+
+
 def test_measured_at_without_timezone_is_rejected(proc: MIoTProc) -> None:
     with pytest.raises(ParseError, match="measured_at"):
         proc.parse(message(packet(measured_at="2026-12-06T15:42:00")))
@@ -130,6 +150,8 @@ def test_missing_errors_list(proc: MIoTProc) -> None:
         b'{"v": 1, "value": NaN}',
         b'{"v": 1, "value": 1e999}',
         b'{"v": 1, "sensor": "a\\u0000b"}',
+        b'{"v": 1, "sensor": "\\ud800"}',
+        b'{"v": 1, "\\udc00": 1}',
         b"\xff\xfe not utf-8",
     ],
 )

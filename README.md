@@ -107,7 +107,7 @@ The building comes from the path, not from the body.
 | `node_id` | int 0-255 | byte from the EEPROM; `254` (0xFE) and `255` (0xFF) mean the EEPROM holds no ID: accepted, with a warning in the log |
 | `seq` | int | packet counter since boot (shows losses and reboots) |
 | `uptime_ms` | int | uptime of the node |
-| `measured_at` | ISO 8601 with offset, or `null` | `null` until the node has SNTP; then `received_at` is used |
+| `measured_at` | ISO 8601 with offset, or `null` | `null` until the node has SNTP; then `received_at` is used. Also used when the time is more than 5 min ahead of the arrival or more than 24 h behind it: the node's clock is wrong |
 | `experiment_id` | string or `null` | optional |
 | `readings[]` | array | may be empty when no sensor answered |
 | `errors[]` | array | sensors that did not answer; the packet is sent anyway |
@@ -191,7 +191,7 @@ time of a measurement: `measured_at` when the node had a clock, else
 | GET | `/health` | `{"status":"ok","version":"0.2.0","db":true,"polls":{...}}`; 503 and `db: false` without the database; `polls`: state of every polled API |
 | GET | `/nodes` | all nodes: `building`, `node_id`, `room`, `last_seen`, `online` |
 | GET | `/nodes/{building}/{node_id}/latest` | newest value of every `sensor` + `quantity` pair |
-| GET | `/nodes/{building}/{node_id}/readings` | history, newest first; filters `quantity`, `from` (inclusive), `to` (exclusive), `limit` (default 500, max 5000) |
+| GET | `/nodes/{building}/{node_id}/readings` | history, newest first; filters `quantity`, `from` (inclusive), `to` (exclusive), `limit` (default 500, max 5000), `before_id` (next page) |
 | WS | `/ws` | first a `snapshot`, then a `batch` per packet |
 
 - `node_id` is a string for every building: a G29 node is `"18"`, a data
@@ -203,6 +203,10 @@ time of a measurement: `measured_at` when the node had a clock, else
   three send intervals) old.
 - A node that is not known in the path gives 404. Nodes from
   `node_rooms.json` are known before they send anything.
+- To page through a long history, ask for the next page with `to` = `ts` and
+  `before_id` = `id` of the last row, until the answer is empty. `to` alone
+  would skip values: all values of a packet have the same `ts`, and a page can
+  end in the middle of a packet.
 - In `from`/`to`, write UTC as `Z` (`2026-12-06T15:00:00Z`): a `+` in a URL
   means a space, so an offset like `+01:00` must be sent as `%2B01:00`. A time
   without offset is taken as UTC.
@@ -211,6 +215,7 @@ time of a measurement: `measured_at` when the node had a clock, else
 curl localhost:8000/api/v1/nodes
 curl localhost:8000/api/v1/nodes/g29/18/latest
 curl 'localhost:8000/api/v1/nodes/g29/18/readings?quantity=temperature&from=2026-12-06T15:00:00Z&limit=10'
+curl 'localhost:8000/api/v1/nodes/g29/18/readings?to=2026-12-06T15:42:10Z&before_id=1234'   # next page
 uv run python -m websockets ws://localhost:8000/api/v1/ws
 ```
 

@@ -119,8 +119,18 @@ async def readings(
         Query(alias="from", description="inclusive, ISO 8601, e.g. 2026-12-06T15:00:00Z"),
     ] = None,
     to: Annotated[datetime | None, Query(description="exclusive, ISO 8601")] = None,
+    before_id: Annotated[
+        int | None,
+        Query(
+            ge=1,
+            le=2**63 - 1,
+            description="next page: `id` of the last row, together with `to` = its `ts`",
+        ),
+    ] = None,
     limit: Annotated[int, Query(ge=1, le=5000)] = 500,
 ) -> list[ReadingOut]:
+    if before_id is not None and to is None:
+        raise HTTPException(status_code=422, detail="before_id needs `to`")
     repo: Repo = request.app.state.repo
     await _existing_node(repo, building, node_id)
     return await repo.readings(
@@ -129,5 +139,6 @@ async def readings(
         quantity=quantity,
         since=as_utc(from_),
         until=as_utc(to),
+        before_id=before_id,
         limit=limit,
     )
