@@ -149,7 +149,11 @@ async def test_room_comes_from_the_node_table(proc: MIoTProc, hub: LiveHub, repo
 
 
 async def test_measured_at_is_stored(proc: MIoTProc, engine: AsyncEngine) -> None:
-    await proc.handle(message(body(measured_at="2026-12-06T15:42:00Z", experiment_id="exp-1")))
+    await proc.handle(
+        message(
+            body(measured_at="2026-12-06T15:42:00Z", experiment_id="exp-1"), T0 + timedelta(hours=1)
+        )
+    )
 
     reading = (await rows(engine, "SELECT * FROM readings"))[0]
     assert reading["measured_at"] == datetime(2026, 12, 6, 15, 42, tzinfo=UTC)
@@ -204,7 +208,8 @@ async def test_late_packet_does_not_replace_a_newer_value(
         ("2026-12-06T15:10:00Z", 23.0),  # measured at the same time, arrives later: wins
     ]:
         readings = [{**SHT3X_TEMPERATURE, "value": value}]
-        await proc.handle(message(body(measured_at=measured_at, readings=readings)))
+        data = body(measured_at=measured_at, readings=readings)
+        await proc.handle(message(data, T0 + timedelta(minutes=15)))
 
     assert await rows(engine, "SELECT value, ts FROM latest_readings") == [
         {"value": 23.0, "ts": datetime(2026, 12, 6, 15, 10, tzinfo=UTC)}

@@ -3,7 +3,7 @@
 import logging
 from datetime import datetime
 
-from sqlalchemy import func, null, select, update
+from sqlalchemy import func, null, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -205,10 +205,17 @@ class Repo:
         quantity: str | None,
         since: datetime | None,
         until: datetime | None,
+        before_id: int | None = None,
         limit: int,
     ) -> list[ReadingOut]:
-        """History of one node, newest first. `since` is inclusive, `until` exclusive."""
+        """History of one node, newest first. `since` is inclusive, `until` exclusive.
+
+        With `before_id`, rows at exactly `until` with a smaller id are included
+        too: all values of a packet have the same time, so the time alone cannot
+        say where the previous page ended.
+        """
         stmt = select(
+            Reading.id,
             Reading.sensor,
             Reading.quantity,
             Reading.value,
@@ -223,7 +230,9 @@ class Repo:
             stmt = stmt.where(Reading.quantity == quantity)
         if since is not None:
             stmt = stmt.where(TS >= since)
-        if until is not None:
+        if until is not None and before_id is not None:
+            stmt = stmt.where(tuple_(TS, Reading.id) < tuple_(until, before_id))
+        elif until is not None:
             stmt = stmt.where(TS < until)
         stmt = stmt.order_by(TS.desc(), Reading.id.desc()).limit(limit)
         async with self._sessionmaker() as session:

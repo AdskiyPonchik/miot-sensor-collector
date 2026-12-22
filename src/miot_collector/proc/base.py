@@ -100,11 +100,14 @@ def decode_json(body: bytes) -> Any:
     """Parse a body as strict JSON that Postgres JSONB can store; ValueError otherwise.
 
     Rejects what Python's json module accepts but JSONB does not: NaN and
-    Infinity (also as overflowing numbers like 1e999) and NUL characters.
+    Infinity (also as overflowing numbers like 1e999), NUL characters and
+    unpaired surrogates ("\\ud800").
     """
     try:
         value = json.loads(body.decode("utf-8"), parse_constant=_reject_constant)
-        json.dumps(value, allow_nan=False)  # 1e999 was parsed as inf
+        # Fails on inf (1e999 was parsed as inf) and, in encode(), on unpaired
+        # surrogates, which have no UTF-8 form.
+        json.dumps(value, allow_nan=False, ensure_ascii=False).encode("utf-8")
         if _has_nul(value):
             raise ValueError("NUL characters are not allowed")
     except RecursionError as e:
